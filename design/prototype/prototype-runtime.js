@@ -5,9 +5,10 @@
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const text = el => el?.textContent.trim() || '';
   const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const segments = location.pathname.split('/').filter(Boolean);
-  const rawIndex = segments.lastIndexOf('raw');
-  const project = rawIndex > 0 ? segments[rawIndex - 1] : segments[segments.length - 3];
+  // Storage namespace is this repo's literal project id: each prototype-runtime.js copy
+  // lives in exactly one repo, and a path-derived name would collide across products
+  // (a plain local open once resolved to a shared 'design' key).
+  const project = 'fulcrum';
   const key = project + ':prototype:';
   const read = (k, fallback) => { try { return JSON.parse(localStorage.getItem(key + k)) ?? fallback; } catch { return fallback; } };
   const save = (k, v) => { try { localStorage.setItem(key + k, JSON.stringify(v)); return true; } catch { return false; } };
