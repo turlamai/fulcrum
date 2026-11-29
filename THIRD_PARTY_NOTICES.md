@@ -1,5 +1,18 @@
 # Third-party notices
 
+## Racket CS runtime
+
+Fulcrum's release pipeline builds with [Racket CS](https://github.com/racket/racket)
+9.3 using Rivet's native packaging toolchain. Racket is available under
+MIT OR Apache-2.0; its CS implementation incorporates Chez Scheme,
+licensed under Apache-2.0. See the upstream [Racket license](https://github.com/racket/racket/blob/v9.3/LICENSE.txt)
+and [Chez Scheme license](https://github.com/cisco/ChezScheme/blob/main/LICENSE).
+
+This entry records the source-level runtime dependency. The exact bundled
+shared libraries, versions, license texts and distribution obligations must
+also be verified against each platform's actual release artifact; this
+notice does not establish that the artifact inventory is complete.
+
 ## pinyin-data
 
 Fulcrum includes a generated, tone-free lookup table derived from
