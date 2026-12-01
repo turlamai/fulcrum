@@ -271,6 +271,16 @@
 (define sep-string
   (if (eq? (system-type 'os) 'windows) "\\" "/"))
 
+;; Directory prefixes end with an ASCII separator. Incrementing that
+;; separator gives an exclusive upper bound for the entire subtree under
+;; SQLite's BINARY ordering, including names containing maximal Unicode.
+;; Unlike substr(path,...), these predicates can seek on the path primary key.
+(define (directory-prefix-upper prefix)
+  (define last-index (sub1 (string-length prefix)))
+  (string-append (substring prefix 0 last-index)
+                 (string (integer->char
+                          (add1 (char->integer (string-ref prefix last-index)))))))
+
 (define (file-index-reconcile-directory! path root generation
                                          dir file-hits child-dirs)
   (call-with-index
@@ -287,6 +297,7 @@
            dir-string
            (string-append dir-string sep-string)))
      (define prefix-len (string-length prefix))
+     (define prefix-upper (directory-prefix-upper prefix))
      (define fresh-children
        (for/set ([child (in-list child-dirs)])
          (path->string (simple-form-path child))))
@@ -317,8 +328,8 @@
         (define indexed-children
           (for/set ([row (in-query
                           connection
-                          "SELECT path FROM files WHERE root_id IN (0, ?) AND substr(path,1,?) = ?"
-                          rid prefix-len prefix)])
+                          "SELECT path FROM files WHERE root_id IN (0, ?) AND path >= ? AND path < ?"
+                          rid prefix prefix-upper)])
             (define rest (substring row prefix-len))
             (path->string
              (simple-form-path
@@ -354,11 +365,11 @@
           (define child-prefix
             (string-append (path->string (simple-form-path child))
                            sep-string))
-          (define child-prefix-len (string-length child-prefix))
+          (define child-prefix-upper (directory-prefix-upper child-prefix))
           (for ([row (in-query
                       connection
-                      "SELECT path FROM files WHERE root_id IN (0, ?) AND substr(path,1,?) = ?"
-                      rid child-prefix-len child-prefix)])
+                      "SELECT path FROM files WHERE root_id IN (0, ?) AND path >= ? AND path < ?"
+                      rid child-prefix child-prefix-upper)])
              (query-exec connection "DELETE FROM files WHERE path = ?" row))
            (query-exec connection "DELETE FROM files WHERE root_id IN (0, ?) AND path = ?"
                        rid (path->string (simple-form-path child))))
