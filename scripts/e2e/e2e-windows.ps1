@@ -351,12 +351,15 @@ try {
     })
     $arrowCondition = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::NameProperty, '↑')
-    $upButtons = $settingsWindow.FindAll(
-        [System.Windows.Automation.TreeScope]::Descendants, $arrowCondition)
+    # PowerShell enumerates AutomationElementCollection on assignment.
+    # Force an array and use PowerShell indexing, not the nonexistent GetAt.
+    $upButtons = @($settingsWindow.FindAll(
+        [System.Windows.Automation.TreeScope]::Descendants, $arrowCondition))
     if ($upButtons.Count -lt 2) {
         throw 'expected move-up buttons for both workflow steps'
     }
-    ([System.Windows.Automation.InvokePattern]$upButtons.GetAt(1).GetCurrentPattern(
+    $secondUpButton = $upButtons[1]
+    ([System.Windows.Automation.InvokePattern]$secondUpButton.GetCurrentPattern(
         [System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
     [void](Wait-Until 'workflow reorder persisted after moving second step up' {
         return ((Find-ByNameFragment $settingsWindow "$workflowName · Step 1: trim") -and
