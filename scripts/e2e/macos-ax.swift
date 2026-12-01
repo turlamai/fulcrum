@@ -233,17 +233,20 @@ do {
                        "settings-sidebar-calculator", "settings-sidebar-symbols",
                        "settings-sidebar-system", "settings-sidebar-ai",
                        "settings-sidebar-privacy", "settings-sidebar-sync"] {
-        guard findByIdentifier(settingsWindow, identifier) != nil else {
-            throw DriverError.failure("settings sidebar is missing \(identifier)")
+        // SettingsView builds the sidebar only after the async settings-ui
+        // response. The AppKit window and search box can exist before that
+        // response arrives; wait for the real controls, not just the window.
+        _ = try waitFor("settings sidebar control \(identifier)", timeout: 20) {
+            findByIdentifier(settingsWindow, identifier)
         }
     }
-    guard findByIdentifier(settingsWindow, "settings-record-hotkey") != nil else {
-        throw DriverError.failure("settings hotkey recorder is unavailable")
+    _ = try waitFor("settings hotkey recorder", timeout: 20) {
+        findByIdentifier(settingsWindow, "settings-record-hotkey")
     }
     // Inspect the real native login-item toggle, but do not mutate login
     // items on hosted CI. The OS can require an explicit user grant.
-    guard findByIdentifier(settingsWindow, "settings-start-at-login") != nil else {
-        throw DriverError.failure("macOS per-device Start at login switch is unavailable")
+    _ = try waitFor("macOS per-device Start at login switch", timeout: 20) {
+        findByIdentifier(settingsWindow, "settings-start-at-login")
     }
     guard !contains(settingsWindow, fragment: "Feed base URL"),
           !contains(settingsWindow, fragment: "update-base-url"),
