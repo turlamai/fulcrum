@@ -347,6 +347,63 @@
   (check-equal? (file-search-result-status newest) 'ok)
   (check-not-false (sync/timeout 1 (thread-dead-evt first-worker))))
 
+(test-case "interleaved A B A claims cancel only the earlier A"
+  (define started-a (make-semaphore 0))
+  (define started-b (make-semaphore 0))
+  (define finish-b (make-semaphore 0))
+  (define (run-search query runner)
+    (file-search/status query 8
+                        #:os 'unix
+                        #:resolve (lambda (_) "/usr/bin/find")
+                        #:run runner))
+  (define a-result (make-async-channel 1))
+  (define b-result (make-async-channel 1))
+  (define worker-a
+    (thread
+     (lambda ()
+       (async-channel-put
+        a-result
+        (run-search "alpha"
+                    (lambda (_p _a #:timeout-ms [_t 3000] #:cancel-evt c)
+                      (semaphore-post started-a)
+                      (if (sync/timeout 5 c) 'cancelled "/home/me/alpha-old.txt\n")))))))
+  (check-not-false (sync/timeout 2 started-a))
+  (define worker-b
+    (thread
+     (lambda ()
+       (async-channel-put
+        b-result
+        (run-search "beta"
+                    (lambda (_p _a #:timeout-ms [_t 3000] #:cancel-evt c)
+                      (semaphore-post started-b)
+                      (sync (semaphore-peek-evt finish-b))
+                      (if (sync/timeout 0 c) 'cancelled "/home/me/beta.txt\n")))))))
+  (dynamic-wind
+   void
+   (lambda ()
+     (check-not-false (sync/timeout 2 started-b))
+     (define newest
+       (run-search "alpha"
+                   (lambda (_p _a #:timeout-ms [_t 3000] #:cancel-evt _c)
+                     "/home/me/alpha-new.txt\n")))
+     (define superseded (sync/timeout 2 a-result))
+     (check-not-false superseded)
+     (when superseded
+       (check-equal? (file-search-result-status superseded) 'cancelled))
+     (check-equal? (file-search-result-hits newest)
+                   '(("alpha-new.txt" . "/home/me/alpha-new.txt")))
+     (semaphore-post finish-b)
+     (define unrelated (sync/timeout 2 b-result))
+     (check-not-false unrelated)
+     (when unrelated
+       (check-equal? (file-search-result-status unrelated) 'ok)
+       (check-equal? (file-search-result-hits unrelated)
+                     '(("beta.txt" . "/home/me/beta.txt")))))
+   (lambda ()
+     (semaphore-post finish-b)
+     (sync/timeout 6 (thread-dead-evt worker-a))
+     (sync/timeout 2 (thread-dead-evt worker-b)))))
+
 (test-case "a cancelled platform stage still answers from the local index"
   ;; The newest visible query can legitimately be cancelled (a same-query
   ;; re-claim from the revision nudge). Dropping the already-gathered
