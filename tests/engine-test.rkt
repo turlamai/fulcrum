@@ -450,3 +450,13 @@
      (check-true (string-contains?
                   (car (engine-run engine "snip.import" "/nonexistent/fulcrum-bundle.json"))
                   "failed")))))
+
+(test-case "Windows file actions delegate to the native host without spawning"
+  (with-fresh-data-dir
+   (lambda ()
+     (define engine (fixture-engine))
+     (set-engine-file-search-os! engine 'windows)
+     (define path "C:\\Users\\Example\\a b #文.txt")
+     (for ([id (in-list '("file.open" "file.reveal"))])
+       (check-equal? (engine-run engine id path) (cons "delegated" '()))
+       (check-true (string-prefix? (car (engine-run engine id "")) "failed"))))))
