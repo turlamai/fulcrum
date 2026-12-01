@@ -12,6 +12,7 @@
 #include "WindowsInstance.h"
 
 #include <shellapi.h>
+#include <filesystem>
 
 #include <cstdio>
 #include <commctrl.h>
@@ -2467,7 +2468,28 @@ void MainWindow::RunSelected() {
             // Host-native actions: window commands reach other apps'
             // windows; about.open and settings.open render this app's own
             // windows.
-            if (action_row.id == "about.open") {
+            if (action_row.id == "file.open" || action_row.id == "file.reveal") {
+              // Execute on the foreground UI thread before hiding. Passing
+              // the literal filesystem path avoids URI decoding and quoting.
+              std::filesystem::path target(to_wide(action_row.arg));
+              if (action_row.id == "file.reveal") {
+                auto parent = target.parent_path();
+                if (!parent.empty()) target = parent;
+              }
+              std::error_code ec;
+              if (!target.is_absolute() || !std::filesystem::exists(target, ec) || ec) {
+                window->SetStatusError(L"File or folder is unavailable.");
+              } else {
+                auto const result = ::ShellExecuteW(
+                    nullptr, L"open", target.c_str(), nullptr, nullptr,
+                    SW_SHOWNORMAL);
+                if (reinterpret_cast<INT_PTR>(result) > 32) {
+                  window->HideLauncher();
+                } else {
+                  window->SetStatusError(L"Unable to open file or folder.");
+                }
+              }
+            } else if (action_row.id == "about.open") {
               window->ShowAbout();
             } else if (action_row.id == "settings.open") {
               window->HideLauncher();
