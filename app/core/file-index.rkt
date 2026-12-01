@@ -194,6 +194,29 @@
       (lambda () (proc connection))
       (lambda () (disconnect connection)))))
 
+;; A warm lookup needs neither a writer connection nor the global schema
+;; initialization lock. Open a short-lived read-only connection instead;
+;; retain the original initialization/recovery path for cold, old, corrupt,
+;; or incomplete caches, and for filesystems without read-only WAL support.
+;; No connection is retained across queries or index replacement.
+(define (call-with-query-index path proc)
+  (define warm-result
+    (and (file-exists? path)
+         (with-handlers ([exn:fail? (lambda (_) #f)])
+           (define connection
+             (sqlite3-connect #:database path #:mode 'read-only))
+           (dynamic-wind
+             void
+             (lambda ()
+               (query-exec connection "PRAGMA busy_timeout = 1000")
+               (query-exec connection "PRAGMA mmap_size = 300000000")
+               (and (= (query-value connection "PRAGMA user_version")
+                       schema-version)
+                    (proc connection)))
+             (lambda () (disconnect connection))))))
+  ;; An empty list is a successful result in Racket, not a cache failure.
+  (if warm-result warm-result (call-with-index path #f proc)))
+
 (define (valid-hit? hit)
   (and (pair? hit) (string? (car hit)) (string? (cdr hit))))
 
@@ -390,8 +413,8 @@
      (file-index-query '() 'ok)]
     [else
      (let ([hits
-              (call-with-index
-               path #f
+              (call-with-query-index
+               path
                (lambda (connection)
           ;; Appending the greatest Unicode scalar creates an exclusive upper
           ;; bound for every string beginning with q under SQLite BINARY order.
