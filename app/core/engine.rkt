@@ -1831,14 +1831,23 @@
      (finish (cons "not available on this platform" '()))]
     [(string=? id "file.open")
      (finish
-      (if (and (non-empty-string? arg) (file-open! arg))
-          (cons "opened" '())
-          (cons (format "failed to open: ~a" arg) '())))]
+      (cond
+        [(not (non-empty-string? arg))
+         (cons "failed to open: empty path" '())]
+        [(eq? (engine-file-search-os engine) 'windows)
+         ;; The foreground WinUI host owns shell activation.
+         (cons "delegated" '())]
+        [(file-open! arg) (cons "opened" '())]
+        [else (cons (format "failed to open: ~a" arg) '())]))]
     [(string=? id "file.reveal")
      (finish
-      (if (and (non-empty-string? arg) (file-reveal! arg))
-          (cons "opened" '())
-          (cons (format "failed to reveal: ~a" arg) '())))]
+      (cond
+        [(not (non-empty-string? arg))
+         (cons "failed to reveal: empty path" '())]
+        [(eq? (engine-file-search-os engine) 'windows)
+         (cons "delegated" '())]
+        [(file-reveal! arg) (cons "opened" '())]
+        [else (cons (format "failed to reveal: ~a" arg) '())]))]
     [(string-prefix? id "win.") (finish (cons "delegated" '()))]
     [(string=? id "sys.run") (finish (sys-run! engine arg))]
     [(string=? id "gallery.install")
