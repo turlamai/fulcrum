@@ -163,3 +163,28 @@
        (check-equal? (file-index-count path) 2)
        (check-equal? (map car (file-index-search path "notes" 8))
                      '("notes.pdf"))))))
+
+(test-case "directory reconciliation preserves sibling prefixes and foreign roots"
+  (with-index
+   (lambda (db)
+     (define root (build-path (path-only db) "root"))
+     (define dir (build-path root "Docs"))
+     (define other (build-path root "DocsBackup"))
+     (define (hit parent name)
+       (cons name (path->string (build-path parent name))))
+     (define keep (hit dir "keep.txt"))
+     (define stale (hit dir "stale.txt"))
+     (define nested (hit (build-path dir "gone") "nested.txt"))
+     (define sibling (hit other "sibling.txt"))
+     (define foreign (hit (build-path dir "foreign") "foreign.txt"))
+     (check-true (file-index-upsert-scan-hits! db (path->string root) 1
+                                            (list keep stale nested sibling)))
+     (check-true (file-index-upsert-scan-hits! db (path->string (build-path dir "foreign")) 1
+                                            (list foreign)))
+     (check-true (file-index-reconcile-directory! db (path->string root) 2
+                                                  dir (list keep) '()))
+     (check-equal? (file-index-search db "stale" 8) '())
+     (check-equal? (file-index-search db "nested" 8) '())
+     (check-equal? (file-index-search db "keep" 8) (list keep))
+     (check-equal? (file-index-search db "sibling" 8) (list sibling))
+     (check-equal? (file-index-search db "foreign" 8) (list foreign)))))
