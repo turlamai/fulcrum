@@ -1,0 +1,32 @@
+name: File trigram feasibility
+on:
+  pull_request:
+    paths:
+      - 'scripts/benchmark-file-trigram.rkt'
+      - '.github/workflows/file-trigram-benchmark.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Bogdanp/setup-racket@v1.15
+        with:
+          version: stable
+          distribution: full
+      - name: Compare trigram against scan oracle
+        shell: bash
+        run: |
+          set -euo pipefail
+          racket scripts/benchmark-file-trigram.rkt --entries 100000 --queries 80 | tee trigram-results.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trigram-results-${{ matrix.os }}
+          path: trigram-results.txt
