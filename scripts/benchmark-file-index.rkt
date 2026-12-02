@@ -12,13 +12,18 @@
 
 (define entry-count 1000000)
 (define query-count 500)
+(define workload "prefix")
 (command-line
  #:program "benchmark-file-index.rkt"
  #:once-each
  [("--entries") count "Number of synthetic file paths"
   (set! entry-count (string->number count))]
- [("--queries") count "Number of warm prefix queries"
-  (set! query-count (string->number count))])
+ [("--queries") count "Number of warm queries"
+  (set! query-count (string->number count))]
+ [("--workload") mode "prefix or mixed (includes infix and misses)"
+  (set! workload mode)])
+(unless (member workload '("prefix" "mixed"))
+  (raise-user-error 'benchmark-file-index "workload must be prefix or mixed"))
 
 (unless (and (exact-positive-integer? entry-count)
              (exact-positive-integer? query-count))
@@ -70,13 +75,24 @@
                      (~r (modulo (* n 7919) entry-count)
                          #:min-width 3 #:pad-string "0"))]))
         (define started (current-inexact-milliseconds))
-        (file-index-search db-path prefix 12)
+        (define query
+          (if (equal? workload "mixed")
+              (case (modulo n 5)
+                [(0) "no-such-document-zqx"]
+                [(1) "ment-"]
+                [(2) ".txt"]
+                [else prefix])
+              prefix))
+        (define result (file-index-search/status db-path query 12))
+        (unless (eq? (file-index-query-status result) 'ok)
+          (raise-user-error 'benchmark-file-index "query failed"))
         (- (current-inexact-milliseconds) started)))
     (define sorted (sort samples <))
     (define p50 (percentile sorted 0.50))
     (define p95 (percentile sorted 0.95))
     (define size-mib (/ (file-size db-path) 1024.0 1024.0))
-    (printf "entries=~a ingest_ms=~a db_mib=~a query_p50_ms=~a query_p95_ms=~a query_max_ms=~a target_p95_lt_50=~a\n"
+    (printf "workload=~a entries=~a ingest_ms=~a db_mib=~a query_p50_ms=~a query_p95_ms=~a query_max_ms=~a target_p95_lt_50=~a\n"
+            workload
             entry-count
             (~r ingest-ms #:precision '(= 1))
             (~r size-mib #:precision '(= 1))

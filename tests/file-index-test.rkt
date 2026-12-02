@@ -38,6 +38,31 @@
      (check-equal? (file-index-search path "报告" 8)
                    '(("报告.md" . "D:\\资料\\报告.md"))))))
 
+(test-case "warm queries read committed data while a writer holds a WAL transaction"
+  (with-index
+   (lambda (path)
+     (check-true
+      (file-index-upsert-hits! path '(("committed.txt" . "/docs/committed.txt"))))
+     (define writer (sqlite3-connect #:database path #:mode 'read/write))
+     (dynamic-wind
+       void
+       (lambda ()
+         (query-exec writer "BEGIN IMMEDIATE")
+         (query-exec writer
+                     "INSERT INTO files(path,name,folded_name) VALUES(?,?,?)"
+                     "/docs/pending.txt" "pending.txt" "pending.txt")
+         (define result (file-index-search/status path "committed" 8))
+         (check-equal? (file-index-query-status result) 'ok)
+         (check-equal? (file-index-query-hits result)
+                       '(("committed.txt" . "/docs/committed.txt")))
+         (define pending (file-index-search/status path "pending" 8))
+         (check-equal? (file-index-query-status pending) 'ok)
+         (check-equal? (file-index-query-hits pending) '())
+         (query-exec writer "COMMIT")
+         (check-equal? (file-index-search path "pending" 8)
+                       '(("pending.txt" . "/docs/pending.txt"))))
+       (lambda () (disconnect writer))))))
+
 (test-case "incremental add rename and remove survive reopen"
   (with-index
    (lambda (path)
