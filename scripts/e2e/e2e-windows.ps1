@@ -79,6 +79,25 @@ function Find-ByNameFragment {
     return $null
 }
 
+# A matched TextBlock is not focusable. Walk to its owning selectable
+# ListViewItem, then route Enter through the normal query keyboard handler.
+function Select-FileResult {
+    param($List, [string]$Name)
+    $node = Find-ByNameFragment $List $Name
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    while ($node) {
+        $pattern = $null
+        if ($node.TryGetCurrentPattern(
+            [System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
+            ([System.Windows.Automation.SelectionItemPattern]$pattern).Select()
+            return
+        }
+        if ([System.Windows.Automation.Automation]::Compare($node, $List)) { break }
+        $node = $walker.GetParent($node)
+    }
+    throw "no selectable file result found for $Name"
+}
+
 function Save-AccessibilitySnapshot {
     param($Root, [string]$Path)
     $nodes = $Root.FindAll([System.Windows.Automation.TreeScope]::Descendants,
@@ -178,8 +197,8 @@ try {
         # The search fixture has a unique filename. Activate its real row
         # and verify the shell-associated application becomes foreground.
         # Do not change user file associations or terminate unrelated apps.
-        $fileRow = Find-ByNameFragment (Find-ById $window 'ResultsList') $fixtureName
-        $fileRow.SetFocus()
+        Select-FileResult (Find-ById $window 'ResultsList') $fixtureName
+        $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
         $fileWindow = Wait-Until 'file opened in foreground by native shell' {
             $foreground = [FulcrumNative]::GetForegroundWindow()
@@ -211,7 +230,8 @@ try {
         $secondFileRow = Wait-Until 'file row after resummoning' {
             Find-ByNameFragment (Find-ById $window 'ResultsList') $fixtureName
         }
-        $secondFileRow.SetFocus()
+        Select-FileResult (Find-ById $window 'ResultsList') $fixtureName
+        $query.SetFocus()
         [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
         [void](Wait-Until 'existing file application activated again' {
             $foreground = [FulcrumNative]::GetForegroundWindow()
