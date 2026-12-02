@@ -54,28 +54,29 @@
 ;; completion instead — the host's generation guard drops stale responses,
 ;; so cross-query cancellation bought nothing but that breakage.
 (define active-search-lock (make-semaphore 1))
-(define active-search-cancel (box #f))  ; #f or (cons query cancel-semaphore)
+;; Track the newest active claim independently for each query. A single
+;; slot loses A's handle as soon as B starts, so A / B / A used to leave
+;; the first A process running until timeout.
+(define active-search-cancels (make-hash))
 
 (define (claim-file-search! query)
   (define cancel (make-semaphore 0))
   (call-with-semaphore
    active-search-lock
    (lambda ()
-     (define previous (unbox active-search-cancel))
-     (when (and previous (string=? (car previous) query))
-       (semaphore-post (cdr previous)))
-     (set-box! active-search-cancel (cons query cancel))))
+     (define previous (hash-ref active-search-cancels query #f))
+     (when previous (semaphore-post previous))
+     (hash-set! active-search-cancels query cancel)))
   cancel)
 
-(define (release-file-search! cancel)
+(define (release-file-search! query cancel)
   (call-with-semaphore
    active-search-lock
    (lambda ()
      ;; A late completion must never clear the newer query's cancellation
-     ;; handle.
-     (define current (unbox active-search-cancel))
-     (when (and current (eq? cancel (cdr current)))
-       (set-box! active-search-cancel #f)))))
+     ;; handle. Retire only the matching claim.
+     (when (eq? cancel (hash-ref active-search-cancels query #f))
+       (hash-remove! active-search-cancels query)))))
 
 (define (file-search-backend os resolver)
   (case os
@@ -255,8 +256,8 @@
   (if (or (false? backend) skip-platform?)
       (begin
         ;; No platform stage runs on this branch; a claimed handle must not
-        ;; linger in the box for the next same-query claim to post into.
-        (when cancel (release-file-search! cancel))
+        ;; linger in the claim table for the next same-query claim to post into.
+        (when cancel (release-file-search! query cancel))
         (if (null? cached)
             (file-search-result '()
                                 (cond [cache-error? 'index-error]
@@ -290,7 +291,7 @@
               (runner program args
                       #:timeout-ms (if (eq? os 'windows) 9000 3000)
                       #:cancel-evt (semaphore-peek-evt cancel)))
-            (lambda () (release-file-search! cancel))))
+            (lambda () (release-file-search! query cancel))))
         (cond
           [(eq? output 'cancelled)
            ;; A same-query re-claim (the revision nudge) cancelled the
