@@ -38,6 +38,29 @@
      (check-equal? (file-index-search path "报告" 8)
                    '(("报告.md" . "D:\\资料\\报告.md"))))))
 
+(test-case "literal full filename outranks extension and prefix variants"
+  (with-index
+   (lambda (path)
+     (define exact '("REPORT.TXT" . "/docs/REPORT.TXT"))
+     (define variants
+       (for/list ([i (in-range 300)])
+         (define name (format "report.txt.~a" i))
+         (cons name (string-append "/docs/" name))))
+     (check-true
+      (file-index-upsert-hits!
+       path (append variants (list exact
+                                  '("report.txt-old" . "/docs/report.txt-old")
+                                  '("report" . "/docs/report")
+                                  '("report.md" . "/docs/report.md")))))
+     (check-equal? (file-index-search path "report.txt" 1) (list exact))
+     (check-equal? (file-index-search path "  REPORT.TXT  " 1) (list exact))
+     (check-equal? (file-index-search path "report" 1)
+                   '(("report" . "/docs/report")))
+     ;; Keep existing exact-stem ranking when the bare name is absent.
+     (check-true (file-index-remove-paths! path '("/docs/report")))
+     (check-equal? (file-index-search path "report" 1)
+                   '(("report.md" . "/docs/report.md"))))))
+
 (test-case "warm queries read committed data while a writer holds a WAL transaction"
   (with-index
    (lambda (path)
