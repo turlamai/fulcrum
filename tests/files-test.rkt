@@ -130,6 +130,28 @@
       (index-of ranked
                 '("aod192-old.png" . "C:\\$Recycle.Bin\\S-1-5-21\\aod192-old.png")))))
 
+(test-case "full filename survives catalog candidate budget and public search ranking"
+  (define dir (make-temporary-file "fulcrum-exact-search-~a" 'directory))
+  (dynamic-wind
+    void
+    (lambda ()
+      (define db (build-path dir "index.sqlite3"))
+      (define exact '("Report.txt" . "/docs/Report.txt"))
+      (define backups
+        (for/list ([i (in-range 300)])
+          (define name (format "report.txt.~a" i))
+          (cons name (string-append "/docs/" name))))
+      (check-true (file-index-upsert-hits! db (cons exact backups)))
+      (define result
+        (file-search/status "REPORT.TXT" 1
+                            #:index-path db
+                            #:catalog-ready? #t
+                            #:platform-stage? #f))
+      (check-equal? (file-search-result-status result) 'ok)
+      (check-equal? (file-search-result-backend result) 'fulcrum-index)
+      (check-equal? (file-search-result-hits result) (list exact)))
+    (lambda () (delete-directory/files dir))))
+
 (test-case "cross-platform reranking recognizes pinyin candidates"
   (define ranked
     (rank-file-hits
