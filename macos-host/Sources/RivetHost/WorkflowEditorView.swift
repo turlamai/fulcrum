@@ -332,24 +332,26 @@ struct WorkflowEditorView: View {
                                 }
                                 Spacer()
                                 Button(t("settings.list.edit")) { model.beginEditing(step: row) }
-                                    .accessibilityIdentifier("workflow-edit-step")
+                                    .accessibilityIdentifier("workflow-edit-step-\(row.title.split(separator: " ").last ?? "")")
                                     .disabled(model.busy)
                                 Button { Task { await model.move(step: row, by: -1) } } label: {
                                     Image(systemName: "arrow.up")
                                 }
                                 .accessibilityLabel(t("settings.wf.prev"))
-                                .accessibilityIdentifier("workflow-move-up")
+                                .accessibilityIdentifier("workflow-move-up-\(row.title.split(separator: " ").last ?? "")")
                                 .disabled(model.busy || model.editingIndex != nil)
                                 Button { Task { await model.move(step: row, by: 1) } } label: {
                                     Image(systemName: "arrow.down")
                                 }
                                 .accessibilityLabel(t("settings.wf.next"))
-                                .accessibilityIdentifier("workflow-move-down")
+                                .accessibilityIdentifier("workflow-move-down-\(row.title.split(separator: " ").last ?? "")")
                                 .disabled(model.busy || model.editingIndex != nil)
                                 Button(t("settings.wf.remove")) { Task { await model.remove(step: row) } }
                                     .disabled(model.busy || model.editingIndex != nil)
                                     .accessibilityIdentifier("workflow-remove-step")
                             }
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("workflow-step-row-\(row.title.split(separator: " ").last ?? "")")
                         }
                         HStack {
                             Button(t("settings.wf.prev")) { model.previousSteps() }
