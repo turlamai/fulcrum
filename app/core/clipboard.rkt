@@ -107,7 +107,8 @@
      store
      (append
       (filter clipboard-item-pinned? items)
-      (take (filter (lambda (i) (not (clipboard-item-pinned? i))) items)
+      (take (sort (filter (lambda (i) (not (clipboard-item-pinned? i))) items)
+                  > #:key clipboard-item-ts)
             (max 0 (- limit (count clipboard-item-pinned? items))))))))
 
 ;; Content classes the Clipboard settings page can limit recording to.
@@ -233,7 +234,12 @@
      (set-clipboard-store-items! store toggled)
      (define found
        (findf (lambda (i) (string=? (clipboard-item-id i) id)) toggled))
-     (when found (persist! store))
+     ;; Pinned entries are exempt from eviction. Unpinning one must
+     ;; immediately restore the capacity invariant, even if no new copy
+     ;; arrives. Return the toggled item as the action result as before.
+     (when found
+       (enforce-limit! store)
+       (persist! store))
      found)))
 
 (define/contract (clipboard-clear! store)
@@ -267,8 +273,11 @@
   (->* (clipboard-store?) (exact-nonnegative-integer?) (listof clipboard-item?))
   (define sorted
     (sort (clipboard-store-items store)
-          >
-          #:key (lambda (i) (if (clipboard-item-pinned? i) 1e18 (clipboard-item-ts i)))))
+          (lambda (a b)
+            (cond
+              [(eq? (clipboard-item-pinned? a) (clipboard-item-pinned? b))
+               (> (clipboard-item-ts a) (clipboard-item-ts b))]
+              [else (clipboard-item-pinned? a)]))))
   (take sorted (min n (length sorted))))
 
 (define/contract (clipboard-search store query)
