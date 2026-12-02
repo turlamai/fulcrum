@@ -83,7 +83,55 @@ def main():
     )
     wait_for("typed query 12*12", lambda: text(query) == "12*12")
     wait_for("calculator result 144 from embedded backend", lambda: contains(window, "144"))
+    # Open Settings through the real launcher command, using the same
+    # Wayland seat that was already verified by the calculator test.
+    subprocess.run(["xdotool", "key", "--clearmodifiers", "ctrl+a"], check=True, env=keyboard_env)
+    subprocess.run(["xdotool", "type", "--clearmodifiers", "settings"], check=True, env=keyboard_env)
+    wait_for("settings launcher result", lambda: contains(window, "Settings"))
+    subprocess.run(["xdotool", "key", "--clearmodifiers", "Return"], check=True, env=keyboard_env)
+    settings = wait_for("native settings window", lambda: next(
+        (n for n in walk(application) if (n.name or "") == "Fulcrum Settings"), None))
+
+    def control(name):
+        return wait_for(name, lambda: next(
+            (n for n in walk(settings) if (n.name or "") == name
+             and n.getState().contains(pyatspi.STATE_SHOWING)), None), timeout=20)
+
+    def press(name):
+        action = control(name).queryAction()
+        if not action.doAction(0):
+            raise AssertionError(f"native control refused activation: {name}")
+
+    def enter(name, value):
+        node = control(name)
+        if not node.queryEditableText().setTextContents(value):
+            raise AssertionError(f"native entry refused text: {name}")
+        wait_for(name + " value", lambda: text(node) == value, timeout=20)
+
+    workflow_name = "citestlinux"
+    press("settings-sidebar-workflows")
+    enter("workflow-create-name", workflow_name)
+    press("workflow-create")
+    press(workflow_name)
+    enter("workflow-step-expression", "trim")
+    press("workflow-add-step")
+    wait_for("first persisted step", lambda: contains(settings, workflow_name + " · Step 1 · trim"))
+    press("workflow-edit-step-1")
+    enter("workflow-step-expression", "upper")
+    press("workflow-add-step")
+    wait_for("edited first step", lambda: contains(settings, workflow_name + " · Step 1 · upper"))
+    press("workflow-edit-step-1")
+    enter("workflow-step-expression", "lower")
+    press("workflow-cancel-edit")
+    wait_for("cancel preserved first step", lambda: contains(settings, workflow_name + " · Step 1 · upper"))
+    enter("workflow-step-expression", "trim")
+    press("workflow-add-step")
+    wait_for("second persisted step", lambda: contains(settings, workflow_name + " · Step 2 · trim"))
+    press("workflow-move-up-2")
+    wait_for("persisted reordered steps", lambda:
+        contains(settings, workflow_name + " · Step 1 · trim") and
+        contains(settings, workflow_name + " · Step 2 · upper"))
     (args.output / "accessibility.json").write_text(json.dumps(snapshot(application), ensure_ascii=False, indent=2), encoding="utf-8")
-    (args.output / "interaction-trace.json").write_text(json.dumps({"platform": "linux", "actions": ["summon:activation-handler", "type-via-weston-seat:12*12"], "assertions": ["packaged GTK4 panel started hidden and was summoned through the global-hotkey activation handoff", "summoned panel remained visible after the focus-loss debounce", "FulcrumQuery held keyboard focus", "XTest input crossed the nested Weston Wayland seat and RVT1 into the embedded backend", "native result list contains 144"]}, indent=2), encoding="utf-8")
+    (args.output / "interaction-trace.json").write_text(json.dumps({"platform": "linux", "actions": ["summon:activation-handler", "type-via-weston-seat:12*12", "settings:workflow-edit-cancel-reorder"], "assertions": ["packaged GTK4 panel started hidden and was summoned through the global-hotkey activation handoff", "summoned panel remained visible after the focus-loss debounce", "FulcrumQuery held keyboard focus", "XTest input crossed the nested Weston Wayland seat and RVT1 into the embedded backend", "native result list contains 144", "native workflow edits and reorder reflected in backend readback; cancel preserved the original step"]}, indent=2), encoding="utf-8")
 
 if __name__ == "__main__": main()
