@@ -66,21 +66,25 @@
   (-> string? string?)
   (string-append (substring text 0 (min 4 (string-length text))) mask-chars))
 
-(define (load-items path limit)
-  (define raw (read-json-file path '()))
-  (for/list ([entry (in-list (if (list? raw) raw '()))]
-             #:when (and (hash? entry)
-                         (hash-has-key? entry 'id)
-                         (hash-has-key? entry 'text))
-             #:unless (ormap eof-object? (list (hash-ref entry 'id #f)
-                                               (hash-ref entry 'text #f))))
-    (clipboard-item (hash-ref entry 'id)
-                    (hash-ref entry 'text)
-                    (or (hash-ref entry 'ts #f) 0)
-                    (if (hash-ref entry 'pinned #f) #t #f)
-                    ;; Legacy snapshots carry no flag: recompute on load so
-                    ;; older history gets the same masking discipline.
-                    (sensitive-text? (hash-ref entry 'text)))))
+(define (load-items path)
+  (define raw (read-json-file path #f))
+  ;; A malformed record must not prevent valid history from loading.
+  ;; Never rewrite a wholly unreadable snapshot on startup.
+  (define items
+    (for/list ([entry (in-list (if (list? raw) raw '()))]
+               #:when (and (hash? entry)
+                           (string? (hash-ref entry 'id #f))
+                           (non-empty-string? (hash-ref entry 'id))
+                           (string? (hash-ref entry 'text #f))))
+      (define ts (hash-ref entry 'ts 0))
+      (define text (hash-ref entry 'text))
+      (clipboard-item (hash-ref entry 'id)
+                      text
+                      (if (and (real? ts) (<= 0 ts +inf.0) (< ts +inf.0))
+                          ts 0)
+                      (eq? (hash-ref entry 'pinned #f) #t)
+                      (sensitive-text? text))))
+  (values items (and (list? raw) (not (= (length raw) (length items))))))
 
 (define (persist! store)
   (write-json-atomic!
@@ -145,10 +149,16 @@
   (() (path? #:limit (and/c exact-integer? (>=/c 1) (<=/c 100000))
               #:retention-days (and/c exact-nonnegative-integer? (<=/c 3650)))
    . ->* . clipboard-store?)
-  (define store
-    (clipboard-store path limit (load-items path limit) (make-semaphore 1)))
+  (define-values (items repaired?) (load-items path))
+  (define store (clipboard-store path limit items (make-semaphore 1)))
   (expire-stale! store retention-days)
   (enforce-limit! store)
+  ;; Retention and capacity changes must reach the disk even if no new
+  ;; clipboard event arrives. Do not overwrite an unreadable snapshot.
+  ;; A read-only data directory still permits loading the surviving rows.
+  (when (or repaired? (not (equal? items (clipboard-store-items store))))
+    (with-handlers ([exn:fail:filesystem? (lambda (_) (void))])
+      (persist! store)))
   store)
 
 (define/contract (clipboard-record! store text
