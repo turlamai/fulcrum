@@ -51,3 +51,30 @@
      (display-to-file "invalid json" path)
      (check-equal? (clipboard-count (make-clipboard-store path #:retention-days 1)) 0)
      (check-equal? (file->string path) "invalid json"))))
+
+(test-case "unpin immediately restores capacity even without another copy"
+  (with-history
+   (lambda (path)
+     (write-json-atomic!
+      path
+      (list (hasheq 'id "older" 'text "first" 'ts 10 'pinned #t)
+            (hasheq 'id "newer" 'text "second" 'ts 20 'pinned #t)))
+     (define store (make-clipboard-store path #:limit 1))
+     (check-equal? (clipboard-count store) 2)
+     (check-equal? (map clipboard-item-id (clipboard-list store)) '("newer" "older"))
+     (check-not-false (clipboard-toggle-pin! store "older"))
+     (check-equal? (clipboard-count store) 1)
+     (check-false (clipboard-item-ref store "older"))
+     (check-equal? (map clipboard-item-id (clipboard-list (make-clipboard-store path))) '("newer")))))
+
+(test-case "capacity eviction follows timestamps rather than snapshot order"
+  (with-history
+   (lambda (path)
+     (write-json-atomic!
+      path
+      (list (hasheq 'id "old" 'text "old" 'ts 10)
+            (hasheq 'id "new" 'text "new" 'ts 30)
+            (hasheq 'id "middle" 'text "middle" 'ts 20)))
+     (define store (make-clipboard-store path #:limit 2))
+     (check-equal? (map clipboard-item-id (clipboard-list store)) '("new" "middle"))
+     (check-false (clipboard-item-ref (make-clipboard-store path) "old")))))
