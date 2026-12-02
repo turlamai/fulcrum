@@ -3176,8 +3176,12 @@ void settings_build() {
                                   "workflow-step-expression", -1);
   GtkWidget* wf_add_button = GTK_WIDGET(settings_button("settings.wf.add-step"));
   g_settings_form->workflow_add_button = wf_add_button;
+  gtk_accessible_update_property(GTK_ACCESSIBLE(wf_add_button),
+      GTK_ACCESSIBLE_PROPERTY_LABEL, "workflow-add-step", -1);
   GtkWidget* wf_cancel_button = GTK_WIDGET(settings_button("settings.cancel"));
   g_settings_form->workflow_cancel_button = wf_cancel_button;
+  gtk_accessible_update_property(GTK_ACCESSIBLE(wf_cancel_button),
+      GTK_ACCESSIBLE_PROPERTY_LABEL, "workflow-cancel-edit", -1);
   gtk_widget_set_visible(wf_cancel_button, FALSE);
   g_signal_connect(wf_add_button, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) {
     if (!g_settings_form || g_settings_form->workflow_selected.empty()) return;
@@ -4992,6 +4996,8 @@ void workflow_load_detail() {
         std::string index = last_space == std::string::npos
                                 ? "" : row[1].substr(last_space + 1);
         auto* edit = gtk_button_new_with_label(tr("settings.list.edit").c_str());
+        gtk_accessible_update_property(GTK_ACCESSIBLE(edit),
+            GTK_ACCESSIBLE_PROPERTY_LABEL, ("workflow-edit-step-" + index).c_str(), -1);
         auto* edit_data = new std::tuple<std::string, std::string, std::string>(
             payload->name, index, row[2]);
         g_object_set_data_full(G_OBJECT(edit), "workflow-edit-step", edit_data,
@@ -5016,6 +5022,9 @@ void workflow_load_detail() {
           int from = 0;
           try { from = std::stoi(index); } catch (...) { continue; }
           auto* move = gtk_button_new_with_label(delta < 0 ? "↑" : "↓");
+          gtk_accessible_update_property(GTK_ACCESSIBLE(move),
+              GTK_ACCESSIBLE_PROPERTY_LABEL,
+              (std::string(delta < 0 ? "workflow-move-up-" : "workflow-move-down-") + index).c_str(), -1);
           auto* move_data = new std::pair<std::string, std::string>(
               payload->name, std::to_string(from) + " " + std::to_string(from + delta));
           g_object_set_data_full(G_OBJECT(move), "workflow-move-step", move_data,
