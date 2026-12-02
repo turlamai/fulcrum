@@ -47,12 +47,24 @@
       (define baseline-bytes (file-size path))
       (printf "sqlite=~a entries=~a baseline_bytes=~a\n"
               (query-value c "SELECT sqlite_version()") entries baseline-bytes)
-      ;; Fail explicitly on builds without the trigram tokenizer; a scan
-      ;; fallback would make this benchmark misleading.
-      (define-values (_build build-ms)
+      ;; Missing optional SQLite capabilities are measured, not treated
+      ;; as a failed product test. Unexpected SQL failures still fail.
+      (define (missing-trigram? exn)
+        (regexp-match? #rx"no such module: fts5|no such tokenizer: trigram|unknown tokenizer: trigram"
+                       (exn-message exn)))
+      (define-values (supported? build-ms)
         (timed (lambda ()
-                 (query-exec c "CREATE VIRTUAL TABLE grams USING fts5(folded_name, content='files', content_rowid='id', tokenize='trigram')")
-                 (query-exec c "INSERT INTO grams(grams) VALUES('rebuild')"))))
+                 (with-handlers ([exn:fail? (lambda (exn)
+                                              (if (missing-trigram? exn)
+                                                  #f
+                                                  (raise exn)))])
+                   (query-exec c "CREATE VIRTUAL TABLE grams USING fts5(folded_name, content='files', content_rowid='id', tokenize='trigram')")
+                   (query-exec c "INSERT INTO grams(grams) VALUES('rebuild')")
+                   #t))))
+      (if (not supported?)
+          (printf "trigram_supported=no reason=missing_sqlite_capability; no indexed latency reported\n")
+          (let ()
+      (printf "trigram_supported=yes\n")
       (define index-bytes (- (file-size path) baseline-bytes))
       (define (scan q)
         (query-list c "SELECT id FROM files WHERE instr(folded_name,?)>0 ORDER BY folded_name,id LIMIT 256" q))
@@ -81,6 +93,6 @@
       (printf "trigram_build_ms=~a added_bytes=~a queries=~a oracle=pass\n" build-ms index-bytes queries)
       (printf "scan_p50_ms=~a scan_p95_ms=~a trigram_p50_ms=~a trigram_p95_ms=~a\n"
               (percentile scan-times .5) (percentile scan-times .95)
-              (percentile indexed-times .5) (percentile indexed-times .95)))
+              (percentile indexed-times .5) (percentile indexed-times .95)))))
     (lambda () (disconnect c))))
  (lambda () (delete-directory/files dir)))
