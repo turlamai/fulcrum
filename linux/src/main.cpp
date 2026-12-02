@@ -3624,7 +3624,12 @@ void settings_build_schema() {
       gtk_box_remove(GTK_BOX(parent), button);
     }
   }
+  // The schema now includes Commands and Workflows. Those pages own
+  // long-lived native editor controls; removing them here destroys the
+  // widgets while SettingsForm still holds their pointers. Only remove
+  // pages built by this schema renderer.
   for (auto const& page : form->schema) {
+    if (page.id == "commands" || page.id == "workflows") continue;
     if (auto* child = gtk_stack_get_child_by_name(stack, page.id.c_str())) {
       gtk_stack_remove(stack, child);
     }
@@ -3682,6 +3687,9 @@ void settings_build_schema() {
     else gtk_toggle_button_set_group(GTK_TOGGLE_BUTTON(button), GTK_TOGGLE_BUTTON(first_button));
     form->nav_buttons[page.id] = button;
 
+    // Commands and Workflows have native, persistent editor pages.
+    // Their navigation is still derived from the backend schema.
+    if (page.id == "commands" || page.id == "workflows") continue;
     // Page: description, then one card per section with its rows.
     auto* scrolled = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scrolled),
@@ -3718,6 +3726,7 @@ void settings_build_schema() {
   // pages; give them nav toggles the first time (and every time, since the
   // group was rebuilt).
   for (auto const& id_pair : form->localized_pages) {
+    if (form->nav_buttons.count(id_pair.first) != 0) continue;
     auto const& key = id_pair.second;
     auto* button = gtk_toggle_button_new_with_label(tr(key.c_str()).c_str());
     gtk_widget_add_css_class(button, "settings-nav");
