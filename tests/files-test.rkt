@@ -689,6 +689,11 @@
   (check-equal? (letters (windows-fixed-volume-roots
                           #:os 'windows #:run (fake-runner mixed-output)))
                 '("C" "X"))
+  ;; Tolerate noisy, repeated, mixed-case, out-of-order drive records.
+  (check-equal? (letters (windows-fixed-volume-roots
+                          #:os 'windows
+                          #:run (fake-runner " e \r\nC\nd\nE\nwarning\nC:\\\n")))
+                '("C" "D" "E"))
   ;; A PowerShell timeout/failure (runner returns #f) yields no volume
   ;; roots: the catalog falls back to home coverage, honestly.
   (check-equal? (windows-fixed-volume-roots
@@ -714,7 +719,11 @@
   (check-true (string-contains? body "[System.IO.DriveInfo]::GetDrives()")
               "fixed-volume discovery must enumerate via .NET DriveInfo")
   (check-false (string-contains? body "Get-Volume")
-               "the discovery script must not depend on WMI-backed Get-Volume"))
+               "the discovery script must not depend on WMI-backed Get-Volume")
+  (check-true (string-contains? body "ForEach-Object { try {")
+              "each drive must have its own exception boundary")
+  (check-true (string-contains? body "$_.DriveType -eq 'Fixed' -and $_.IsReady")
+              "only ready fixed drives may enter the background catalog"))
 
 (test-case "file rows reveal the containing folder as a secondary action"
   ;; Enter opens the file; the ⌘K panel answers "where is this file

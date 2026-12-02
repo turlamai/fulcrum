@@ -362,18 +362,24 @@
          (string-append
           "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
           "[System.IO.DriveInfo]::GetDrives() |"
-          " Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady } |"
-          " Sort-Object Name | ForEach-Object { $_.Name.Substring(0,1) }"))
+          " Sort-Object Name | ForEach-Object { try {"
+          " if ($_.DriveType -eq 'Fixed' -and $_.IsReady) { $_.Name.Substring(0,1) }"
+          " } catch {} }"))
        (define output
          (runner "powershell.exe"
                  (list "-NoProfile" "-NonInteractive" "-Command" script)
                  #:timeout-ms 5000
                  #:cancel-evt never-evt))
        (if (string? output)
-           (for/list ([line (in-list (string-split output "\n"))]
-                      #:when (regexp-match? #rx"^[A-Za-z]$" (string-trim line)))
-             (string->path
-              (string-append (string-upcase (string-trim line)) ":\\")))
+           (for/list ([letter (in-list
+                              (sort
+                               (remove-duplicates
+                                (for/list ([line (in-list (string-split output "\n"))]
+                                           #:when (regexp-match? #rx"^[A-Za-z]$" (string-trim line)))
+                                  (string-upcase (string-trim line)))
+                                string=?)
+                               string<?))])
+             (string->path (string-append letter ":\\")))
            '()))]
     [else '()]))
 
