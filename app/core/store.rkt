@@ -28,7 +28,7 @@
            (define value (read-json in))
            (if (eof-object? value) default value)))))))
 
-(define (write-json-atomic! path value)
+(define (write-json-atomic! path value #:private? [private? #f])
   (define parent (path-only path))
   (when parent (make-directory* parent))
   (define tmp (make-temporary-file "fulcrum-~a.json" #f (or parent (current-directory))))
@@ -38,9 +38,13 @@
      (dynamic-wind
        (lambda () (void))
        (lambda ()
+         ;; Restrict the inode before writing private content. Preserve it
+         ;; by truncating in place rather than replacing it.
+         (when (and private? (not (eq? (system-type 'os) 'windows)))
+           (file-or-directory-permissions tmp #o600))
          (with-output-to-file tmp
            (lambda () (write-json value))
-           #:exists 'replace)
+           #:exists (if private? 'truncate 'replace))
          (rename-file-or-directory tmp path #t))
        (lambda ()
          (with-handlers ([exn:fail? (lambda (_) (void))])

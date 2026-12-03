@@ -78,3 +78,17 @@
      (define store (make-clipboard-store path #:limit 2))
      (check-equal? (map clipboard-item-id (clipboard-list store)) '("new" "middle"))
      (check-false (clipboard-item-ref (make-clipboard-store path) "old")))))
+
+(test-case "clipboard snapshots are owner-only on POSIX before and after mutation"
+  (unless (eq? (system-type 'os) 'windows)
+    (with-history
+     (lambda (path)
+       (write-json-atomic!
+        path (list (hasheq 'id "legacy" 'text "old" 'ts 123)))
+       (file-or-directory-permissions path #o644)
+       (let ([store (make-clipboard-store path)])
+         (check-equal? (bitwise-and (file-or-directory-permissions path 'bits) #o777) #o600)
+         (check-not-false (clipboard-item-ref store "legacy"))
+         (clipboard-record! store "new")
+         (check-equal? (bitwise-and (file-or-directory-permissions path 'bits) #o777) #o600)
+         (check-equal? (clipboard-count (make-clipboard-store path)) 2))))))
