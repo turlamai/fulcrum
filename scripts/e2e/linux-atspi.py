@@ -93,9 +93,50 @@ def main():
         (n for n in walk(application) if (n.name or "") == "Fulcrum Settings"), None))
 
     def control(name):
-        return wait_for(name, lambda: next(
-            (n for n in walk(settings) if (n.name or "") == name
-             and n.getState().contains(pyatspi.STATE_SHOWING)), None), timeout=20)
+        # GTK exposes scrollable sidebar rows even when they lie outside
+        # the viewport. AT-SPI SHOWING is not a reliable prerequisite for
+        # invoking those rows; require a live, enabled action instead.
+        # Refresh the window from the desktop rather than retaining a
+        # potentially stale accessibility tree across schema rebuilds.
+        aliases = {"settings-sidebar-workflows": ("Workflows", "工作流")}
+        def probe():
+            root = next((n for n in walk(pyatspi.Registry.getDesktop(0))
+                         if role(n) in ("frame", "dialog")
+                         and (n.name or "") == "Fulcrum Settings"), None)
+            if root is None:
+                return None
+            names = (name,) + aliases.get(name, ())
+            for node in walk(root):
+                try:
+                    if (node.name or "") not in names:
+                        continue
+                    state = node.getState()
+                    if not state.contains(pyatspi.STATE_ENABLED):
+                        continue
+                    if state.contains(pyatspi.STATE_DEFUNCT):
+                        continue
+                    if name == "settings-sidebar-workflows" and role(node) not in ("toggle button", "push button", "button"):
+                        continue
+                    return node
+                except Exception:
+                    continue
+            return None
+        try:
+            return wait_for(name, probe, timeout=30)
+        except AssertionError:
+            # Capture the actual accessible tree even on failure, including
+            # offscreen navigation controls and their states.
+            tree = []
+            for node in walk(pyatspi.Registry.getDesktop(0)):
+                try:
+                    tree.append({"name": node.name or "", "role": role(node),
+                                 "states": [str(x) for x in node.getState().getStates()]})
+                except Exception:
+                    continue
+            diagnostic = json.dumps(tree, ensure_ascii=False, indent=2)
+            (args.output / "accessibility-failure.json").write_text(diagnostic, encoding="utf-8")
+            print(diagnostic[-16000:], flush=True)
+            raise
 
     def press(name):
         action = control(name).queryAction()
