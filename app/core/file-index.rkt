@@ -454,9 +454,17 @@
               "WHERE file_pinyin.term >= ? AND file_pinyin.term < ? "
               "ORDER BY file_pinyin.term,files.path LIMIT ?")
              q upper (min limit max-candidates)))
+          ;; The prefix range is already sorted by folded_name, so literal
+          ;; full-name matches occur first. Promote them before the stem
+          ;; tier without another SQL statement or a wider candidate scan.
+          ;; Otherwise report.txt.bak can displace report.txt at limit 1.
+          (define exact-rows
+            (filter (lambda (row) (string=? (fold (vector-ref row 0)) q))
+                    prefix-rows))
           (define base-hits
             (remove-duplicates
-             (append (map row->hit stem-rows)
+             (append (map row->hit exact-rows)
+                     (map row->hit stem-rows)
                      (map row->hit prefix-rows)
                      (map row->hit pinyin-rows))
              string=?
