@@ -92,6 +92,11 @@ def main():
     settings = wait_for("native settings window", lambda: next(
         (n for n in walk(application) if (n.name or "") == "Fulcrum Settings"), None))
 
+    def current_settings():
+        return next((n for n in walk(pyatspi.Registry.getDesktop(0))
+                     if role(n) in ("frame", "dialog")
+                     and (n.name or "") == "Fulcrum Settings"), None)
+
     def control(name):
         # GTK exposes scrollable sidebar rows even when they lie outside
         # the viewport. AT-SPI SHOWING is not a reliable prerequisite for
@@ -105,9 +110,7 @@ def main():
             "workflow-cancel-edit": ("Cancel",),
         }
         def probe():
-            root = next((n for n in walk(pyatspi.Registry.getDesktop(0))
-                         if role(n) in ("frame", "dialog")
-                         and (n.name or "") == "Fulcrum Settings"), None)
+            root = current_settings()
             if root is None:
                 return None
             names = (name,) + aliases.get(name, ())
@@ -152,6 +155,31 @@ def main():
         if not action.doAction(0):
             raise AssertionError(f"native control refused activation: {name}")
 
+    def step_visible(index, expression):
+        root = current_settings()
+        expected = f"{workflow_name} · Step {index} · {expression}"
+        return root is not None and any(
+            (node.name or "") == expected or text(node) == expected
+            for node in walk(root))
+
+    def verify_step(index, expression):
+        try:
+            wait_for(f"persisted step {index}: {expression}",
+                     lambda: step_visible(index, expression))
+        except AssertionError:
+            import sys
+            root = current_settings()
+            if root is not None:
+                # Include every named control, including status and backend
+                # readback labels, rather than a truncated tree tail.
+                names = [(role(n), n.name or "", text(n)) for n in walk(root)
+                         if n.name or text(n)]
+                diagnostic = json.dumps(names, ensure_ascii=False, indent=2)
+                (args.output / "workflow-readback-failure.json").write_text(
+                    diagnostic, encoding="utf-8")
+                print(diagnostic, file=sys.stderr, flush=True)
+            raise
+
     def enter(name, value):
         node = control(name)
         if not node.queryEditableText().setTextContents(value):
@@ -165,22 +193,21 @@ def main():
     press(workflow_name)
     enter("workflow-step-expression", "trim")
     press("workflow-add-step")
-    wait_for("first persisted step", lambda: contains(settings, workflow_name + " · Step 1 · trim"))
+    verify_step(1, "trim")
     press("workflow-edit-step-1")
     enter("workflow-step-expression", "upper")
     press("workflow-add-step")
-    wait_for("edited first step", lambda: contains(settings, workflow_name + " · Step 1 · upper"))
+    verify_step(1, "upper")
     press("workflow-edit-step-1")
     enter("workflow-step-expression", "lower")
     press("workflow-cancel-edit")
-    wait_for("cancel preserved first step", lambda: contains(settings, workflow_name + " · Step 1 · upper"))
+    verify_step(1, "upper")
     enter("workflow-step-expression", "trim")
     press("workflow-add-step")
-    wait_for("second persisted step", lambda: contains(settings, workflow_name + " · Step 2 · trim"))
+    verify_step(2, "trim")
     press("workflow-move-up-2")
     wait_for("persisted reordered steps", lambda:
-        contains(settings, workflow_name + " · Step 1 · trim") and
-        contains(settings, workflow_name + " · Step 2 · upper"))
+        step_visible(1, "trim") and step_visible(2, "upper"))
     (args.output / "accessibility.json").write_text(json.dumps(snapshot(application), ensure_ascii=False, indent=2), encoding="utf-8")
     (args.output / "interaction-trace.json").write_text(json.dumps({"platform": "linux", "actions": ["summon:activation-handler", "type-via-weston-seat:12*12", "settings:workflow-edit-cancel-reorder"], "assertions": ["packaged GTK4 panel started hidden and was summoned through the global-hotkey activation handoff", "summoned panel remained visible after the focus-loss debounce", "FulcrumQuery held keyboard focus", "XTest input crossed the nested Weston Wayland seat and RVT1 into the embedded backend", "native result list contains 144", "native workflow edits and reorder reflected in backend readback; cancel preserved the original step"]}, indent=2), encoding="utf-8")
 
