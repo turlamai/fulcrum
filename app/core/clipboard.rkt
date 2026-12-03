@@ -94,7 +94,8 @@
              'text (clipboard-item-text item)
              'ts (clipboard-item-ts item)
              'pinned (clipboard-item-pinned? item)
-             'sensitive (clipboard-item-sensitive? item)))))
+             'sensitive (clipboard-item-sensitive? item)))
+   #:private? #t))
 
 (define (next-id!)
   (format "c~a-~a" (current-inexact-milliseconds) (random 4294967087)))
@@ -150,6 +151,10 @@
   (() (path? #:limit (and/c exact-integer? (>=/c 1) (<=/c 100000))
               #:retention-days (and/c exact-nonnegative-integer? (<=/c 3650)))
    . ->* . clipboard-store?)
+  ;; Preserve read-only recovery; future writes still require a private inode.
+  (when (and (not (eq? (system-type 'os) 'windows)) (file-exists? path))
+    (with-handlers ([exn:fail:filesystem? (lambda (_) (void))])
+      (file-or-directory-permissions path #o600)))
   (define-values (items repaired?) (load-items path))
   (define store (clipboard-store path limit items (make-semaphore 1)))
   (expire-stale! store retention-days)
