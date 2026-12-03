@@ -16,6 +16,8 @@ public static class FulcrumNative {
     public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")]
     public static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
     public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
@@ -75,6 +77,25 @@ function Find-ByNameFragment {
         if ($nodes[$index].Current.Name -like "*$Fragment*") { return $nodes[$index] }
     }
     return $null
+}
+
+# A matched TextBlock is not focusable. Walk to its owning selectable
+# ListViewItem, then route Enter through the normal query keyboard handler.
+function Select-FileResult {
+    param($List, [string]$Name)
+    $node = Find-ByNameFragment $List $Name
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    while ($node) {
+        $pattern = $null
+        if ($node.TryGetCurrentPattern(
+            [System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
+            ([System.Windows.Automation.SelectionItemPattern]$pattern).Select()
+            return
+        }
+        if ([System.Windows.Automation.Automation]::Compare($node, $List)) { break }
+        $node = $walker.GetParent($node)
+    }
+    throw "no selectable file result found for $Name"
 }
 
 function Save-AccessibilitySnapshot {
@@ -173,6 +194,61 @@ try {
         if ([Math]::Abs($fileSearchPanelHeight - $initialPanelHeight) -gt 3) {
             throw "launcher height jumped while searching files: $initialPanelHeight to $fileSearchPanelHeight"
         }
+        # The search fixture has a unique filename. Activate its real row
+        # and verify the shell-associated application becomes foreground.
+        # Do not change user file associations or terminate unrelated apps.
+        Select-FileResult (Find-ById $window 'ResultsList') $fixtureName
+        $query.SetFocus()
+        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        $fileWindow = Wait-Until 'file opened in foreground by native shell' {
+            $foreground = [FulcrumNative]::GetForegroundWindow()
+            $caption = [System.Text.StringBuilder]::new(1024)
+            [void][FulcrumNative]::GetWindowText($foreground, $caption, $caption.Capacity)
+            if ($caption.ToString().Contains([System.IO.Path]::GetFileNameWithoutExtension($fixtureName))) {
+                return $foreground
+            }
+            return $null
+        } -TimeoutSeconds 30
+        $launcherHandle = [IntPtr]::new([int64]$window.Current.NativeWindowHandle)
+        [void](Wait-Until 'launcher hidden after native file activation' {
+            -not [FulcrumNative]::IsWindowVisible($launcherHandle)
+        })
+        # The second launch must summon the existing process, not replace it.
+        $secondary = Start-Process -FilePath $executable.FullName -PassThru -WorkingDirectory $repo
+        if (-not $secondary.WaitForExit(15000)) {
+            $secondary.Kill()
+            throw 'secondary launch did not exit after native file activation'
+        }
+        [void](Wait-Until 'launcher resummoned after file open' {
+            [FulcrumNative]::IsWindowVisible($launcherHandle)
+        })
+        # Search again while the associated application already has the file
+        # open. This is the existing-window regression, not just a cold launch.
+        $query.SetFocus()
+        [System.Windows.Forms.SendKeys]::SendWait('^a')
+        [System.Windows.Forms.SendKeys]::SendWait("find fulcrum-typed-find-$PID")
+        $secondFileRow = Wait-Until 'file row after resummoning' {
+            Find-ByNameFragment (Find-ById $window 'ResultsList') $fixtureName
+        }
+        Select-FileResult (Find-ById $window 'ResultsList') $fixtureName
+        $query.SetFocus()
+        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        [void](Wait-Until 'existing file application activated again' {
+            $foreground = [FulcrumNative]::GetForegroundWindow()
+            $caption = [System.Text.StringBuilder]::new(1024)
+            [void][FulcrumNative]::GetWindowText($foreground, $caption, $caption.Capacity)
+            $caption.ToString().Contains([System.IO.Path]::GetFileNameWithoutExtension($fixtureName))
+        } -TimeoutSeconds 30)
+        $secondary = Start-Process -FilePath $executable.FullName -PassThru -WorkingDirectory $repo
+        if (-not $secondary.WaitForExit(15000)) {
+            $secondary.Kill()
+            throw 'secondary launch did not exit after repeated file activation'
+        }
+        [void](Wait-Until 'launcher resummoned for remaining acceptance' {
+            [FulcrumNative]::IsWindowVisible($launcherHandle)
+        })
+        $query = Find-ById $window 'QueryBox'
+
     } catch {
         Save-AccessibilitySnapshot $window (Join-Path $output 'file-search-failure-accessibility.json')
         throw
@@ -565,8 +641,8 @@ try {
     [ordered]@{
         platform = 'windows'
         artifact = $executable.FullName
-        actions = @('set:QueryBox=12*12','typed-find:Downloads-file','frame:steady-height','press:Enter','about:while-launcher-hidden','about:close-and-reopen','settings:six-native-tabs-and-workflow-editor','settings:commands-editor','settings:local-login-registry-roundtrip','launch:background-secondary','launch:secondary','quit:acceptance-tray-path','launch:again','msi-rm:query-and-end-session')
-        assertions = @('no blank startup XAML frame','packaged WinUI window activated','QueryBox exposed through UI Automation','query crossed RVT1 into the embedded backend','native result list contains 144','typed find returns a real Downloads file row from the packaged Windows host','window frame does not change height between calculator and file search','run-action emitted 144 to the native clipboard','tray About is a visible independent versioned window even while the launcher remains hidden','About can close and reopen without exiting the resident app','six native Settings destinations and visible Commands editor','dedicated update window opens independently, Close hides without quitting, and it reopens','native Start at login toggles HKCU Run and restores its prior value','login startup does not summon resident launcher','secondary exited without a phantom process','secondary summons primary','QuitApplication terminated primary normally','relaunch obtained same lease and painted the ready window','Restart Manager shutdown closes the hidden resident process normally')
+        actions = @('set:QueryBox=12*12','typed-find:Downloads-file','open-file:foreground-and-repeat','frame:steady-height','press:Enter','about:while-launcher-hidden','about:close-and-reopen','settings:six-native-tabs-and-workflow-editor','settings:commands-editor','settings:local-login-registry-roundtrip','launch:background-secondary','launch:secondary','quit:acceptance-tray-path','launch:again','msi-rm:query-and-end-session')
+        assertions = @('no blank startup XAML frame','packaged WinUI window activated','QueryBox exposed through UI Automation','query crossed RVT1 into the embedded backend','native result list contains 144','typed find returns a real Downloads file row from the packaged Windows host','native file open and repeated activation bring the associated application to the foreground','window frame does not change height between calculator and file search','run-action emitted 144 to the native clipboard','tray About is a visible independent versioned window even while the launcher remains hidden','About can close and reopen without exiting the resident app','six native Settings destinations and visible Commands editor','dedicated update window opens independently, Close hides without quitting, and it reopens','native Start at login toggles HKCU Run and restores its prior value','login startup does not summon resident launcher','secondary exited without a phantom process','secondary summons primary','QuitApplication terminated primary normally','relaunch obtained same lease and painted the ready window','Restart Manager shutdown closes the hidden resident process normally')
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'interaction-trace.json') -Encoding utf8
 } finally {
     $env:FULCRUM_DATA_DIR = $savedData
