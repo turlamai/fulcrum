@@ -111,11 +111,14 @@ def main():
                     if (node.name or "") not in names:
                         continue
                     state = node.getState()
-                    if not state.contains(pyatspi.STATE_ENABLED):
+                    # GTK4 exposes SENSITIVE, but does not consistently
+                    # advertise ENABLED for GtkToggleButton via AT-SPI.
+                    if not (state.contains(pyatspi.STATE_ENABLED) or
+                            state.contains(pyatspi.STATE_SENSITIVE)):
                         continue
                     if state.contains(pyatspi.STATE_DEFUNCT):
                         continue
-                    if name == "settings-sidebar-workflows" and role(node) not in ("toggle button", "push button", "button"):
+                    if name == "settings-sidebar-workflows" and role(node) not in ("toggle button", "push button", "button", "radio button", "check box"):
                         continue
                     return node
                 except Exception:
@@ -135,7 +138,8 @@ def main():
                     continue
             diagnostic = json.dumps(tree, ensure_ascii=False, indent=2)
             (args.output / "accessibility-failure.json").write_text(diagnostic, encoding="utf-8")
-            print(diagnostic[-16000:], flush=True)
+            import sys
+            print(diagnostic[-16000:], file=sys.stderr, flush=True)
             raise
 
     def press(name):
