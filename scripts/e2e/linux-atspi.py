@@ -98,7 +98,12 @@ def main():
         # invoking those rows; require a live, enabled action instead.
         # Refresh the window from the desktop rather than retaining a
         # potentially stale accessibility tree across schema rebuilds.
-        aliases = {"settings-sidebar-workflows": ("Workflows", "工作流")}
+        aliases = {
+            "settings-sidebar-workflows": ("Workflows", "工作流"),
+            "workflow-create": ("Create",),
+            "workflow-add-step": ("Add step", "Add Step", "Save"),
+            "workflow-cancel-edit": ("Cancel",),
+        }
         def probe():
             root = next((n for n in walk(pyatspi.Registry.getDesktop(0))
                          if role(n) in ("frame", "dialog")
@@ -118,7 +123,7 @@ def main():
                         continue
                     if state.contains(pyatspi.STATE_DEFUNCT):
                         continue
-                    if name == "settings-sidebar-workflows" and role(node) not in ("toggle button", "push button", "button", "radio button", "check box"):
+                    if (name in aliases or name == "citestlinux") and role(node) not in ("toggle button", "push button", "button", "radio button", "check box"):
                         continue
                     return node
                 except Exception:
