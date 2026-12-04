@@ -6,7 +6,9 @@
 (provide build-filename-segment segment-infix-search segment-posting-bytes
          encode-postings decode-postings)
 
-(struct posting (count data) #:transparent)
+(struct posting (count data checkpoints) #:transparent)
+(struct checkpoint (id offset) #:transparent)
+(define checkpoint-interval 128)
 (struct segment (names grams) #:transparent)
 
 ;; Unsigned delta varints. Strictly increasing IDs; first ID may be zero.
@@ -26,7 +28,7 @@
 
 ;; A cursor owns only its current ID and byte offset. Each varint is
 ;; decoded at most once as the cursor advances; no expanded list is needed.
-(struct cursor (data offset id started?) #:mutable)
+(struct cursor (data offset id started? checkpoints) #:mutable)
 
 (define (cursor-next! c)
   (define data (cursor-data c))
@@ -53,10 +55,27 @@
           id]))]))
 
 (define (decode-postings data)
-  (define c (cursor data 0 0 #f))
+  (define c (cursor data 0 0 #f #()))
   (let loop ([out '()])
     (define id (cursor-next! c))
     (if id (loop (cons id out)) (reverse out))))
+
+;; Each checkpoint records the absolute ID and byte offset after that ID.
+;; Restoring the cursor there requires no replay of earlier deltas.
+(define (make-posting ids)
+  (define data (encode-postings ids))
+  (define count (length ids))
+  (define c (cursor data 0 0 #f #()))
+  (define points
+    (for/fold ([points '()]) ([i (in-range count)])
+      (define id (cursor-next! c))
+      (if (zero? (modulo (add1 i) checkpoint-interval))
+          (cons (checkpoint id (cursor-offset c)) points)
+          points)))
+  (posting count data (vector->immutable-vector (list->vector (reverse points)))))
+
+(define (posting-cursor p)
+  (cursor (posting-data p) 0 0 #f (posting-checkpoints p)))
 
 (define (trigrams folded)
   (remove-duplicates
@@ -72,7 +91,7 @@
       (hash-update! table gram (lambda (ids) (cons id ids)) '())))
   (segment folded
            (for/hash ([(gram ids) (in-hash table)])
-             (values gram (posting (length ids) (encode-postings (reverse ids)))))))
+             (values gram (make-posting (reverse ids))))))
 
 (define (segment-posting-bytes index)
   (for/sum ([p (in-hash-values (segment-grams index))])
@@ -80,7 +99,25 @@
 
 ;; Advance each secondary cursor monotonically to the rarest candidate.
 ;; An exhausted cursor proves no later candidate can match.
+;; Find the last checkpoint whose ID is <= target by binary search.
+(define (checkpoint-at-or-before points target)
+  (let loop ([lo 0] [hi (vector-length points)])
+    (if (= lo hi)
+        (and (> lo 0) (vector-ref points (sub1 lo)))
+        (let* ([mid (quotient (+ lo hi) 2)]
+               [point (vector-ref points mid)])
+          (if (<= (checkpoint-id point) target)
+              (loop (add1 mid) hi)
+              (loop lo mid))))))
+
 (define (cursor-seek! c target)
+  (define point
+    (and (or (not (cursor-started? c)) (> target (cursor-id c)))
+         (checkpoint-at-or-before (cursor-checkpoints c) target)))
+  (when (and point (> (checkpoint-offset point) (cursor-offset c)))
+    (set-cursor-id! c (checkpoint-id point))
+    (set-cursor-offset! c (checkpoint-offset point))
+    (set-cursor-started?! c #t))
   (let loop ()
     (cond [(not (cursor-started? c))
            (and (cursor-next! c) (loop))]
@@ -90,10 +127,10 @@
 
 (define (search-postings postings names q limit)
   (define ordered (sort postings < #:key posting-count))
-  (define primary (cursor (posting-data (car ordered)) 0 0 #f))
+  (define primary (posting-cursor (car ordered)))
   (define secondary
     (for/list ([p (in-list (cdr ordered))])
-      (cursor (posting-data p) 0 0 #f)))
+      (posting-cursor p)))
   (let loop ([hits '()] [count 0])
     (cond
       [(= count limit) (reverse hits)]
