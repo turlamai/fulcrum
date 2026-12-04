@@ -22,3 +22,16 @@
     (check-equal? (segment-infix-search idx q #:limit limit)
                   (take expected (min limit (length expected)))
                   (format "~s limit ~a" q limit))))
+
+(test-case "streaming intersection handles sparse and dense postings and early exhaustion"
+  (define names
+    (for/list ([i (in-range 20000)])
+      (cond [(= i 19999) "common-rare-final"]
+            [(= i 17) "rare-other"]
+            [else "common-final"])))
+  (define idx (build-filename-segment names))
+  (check-equal? (segment-infix-search idx "common" #:limit 3) '(0 1 2))
+  (check-equal? (segment-infix-search idx "rare-final") '(19999))
+  (check-equal? (segment-infix-search idx "rare-other") '(17))
+  (check-equal? (segment-infix-search idx "common-rare-final") '(19999))
+  (check-equal? (segment-infix-search idx "rare-common") '()))
