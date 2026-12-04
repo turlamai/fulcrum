@@ -24,23 +24,39 @@
     id)
   (bytes->immutable-bytes (get-output-bytes out)))
 
-(define (decode-postings data)
+;; A cursor owns only its current ID and byte offset. Each varint is
+;; decoded at most once as the cursor advances; no expanded list is needed.
+(struct cursor (data offset id started?) #:mutable)
+
+(define (cursor-next! c)
+  (define data (cursor-data c))
   (define length (bytes-length data))
-  (let loop ([offset 0] [previous 0] [result '()])
-    (if (= offset length)
-        (reverse result)
-        (let read ([i offset] [shift 0] [delta 0])
-          (when (or (= i length) (> shift 63))
-            (raise-user-error 'decode-postings "invalid or truncated posting"))
-          (define b (bytes-ref data i))
-          (define next (bitwise-ior delta
-                           (arithmetic-shift (bitwise-and b 127) shift)))
-          (if (bitwise-bit-set? b 7)
-              (read (add1 i) (+ shift 7) next)
-              (let ([id (+ previous next)])
-                (when (and (pair? result) (zero? next))
-                  (raise-user-error 'decode-postings "non-increasing posting"))
-                (loop (add1 i) id (cons id result))))))))
+  (define offset (cursor-offset c))
+  (cond
+    [(= offset length) #f]
+    [else
+     (let read ([i offset] [shift 0] [delta 0])
+       (when (or (= i length) (> shift 63))
+         (raise-user-error 'decode-postings "invalid or truncated posting"))
+       (define b (bytes-ref data i))
+       (define next (bitwise-ior delta
+                        (arithmetic-shift (bitwise-and b 127) shift)))
+       (cond
+         [(bitwise-bit-set? b 7) (read (add1 i) (+ shift 7) next)]
+         [else
+          (when (and (cursor-started? c) (zero? next))
+            (raise-user-error 'decode-postings "non-increasing posting"))
+          (define id (+ (cursor-id c) next))
+          (set-cursor-offset! c (add1 i))
+          (set-cursor-id! c id)
+          (set-cursor-started?! c #t)
+          id]))]))
+
+(define (decode-postings data)
+  (define c (cursor data 0 0 #f))
+  (let loop ([out '()])
+    (define id (cursor-next! c))
+    (if id (loop (cons id out)) (reverse out))))
 
 (define (trigrams folded)
   (remove-duplicates
@@ -62,14 +78,41 @@
   (for/sum ([p (in-hash-values (segment-grams index))])
     (bytes-length (posting-data p))))
 
-;; Merge sorted IDs without hash-set allocation. Query candidates are
-;; intersected rarest-first; literal verification rejects false positives.
-(define (intersect a b)
-  (let loop ([a a] [b b] [out '()])
-    (cond [(or (null? a) (null? b)) (reverse out)]
-          [(= (car a) (car b)) (loop (cdr a) (cdr b) (cons (car a) out))]
-          [(< (car a) (car b)) (loop (cdr a) b out)]
-          [else (loop a (cdr b) out)])))
+;; Advance each secondary cursor monotonically to the rarest candidate.
+;; An exhausted cursor proves no later candidate can match.
+(define (cursor-seek! c target)
+  (let loop ()
+    (cond [(not (cursor-started? c))
+           (and (cursor-next! c) (loop))]
+          [(>= (cursor-id c) target) (cursor-id c)]
+          [(cursor-next! c) (loop)]
+          [else #f])))
+
+(define (search-postings postings names q limit)
+  (define ordered (sort postings < #:key posting-count))
+  (define primary (cursor (posting-data (car ordered)) 0 0 #f))
+  (define secondary
+    (for/list ([p (in-list (cdr ordered))])
+      (cursor (posting-data p) 0 0 #f)))
+  (let loop ([hits '()] [count 0])
+    (cond
+      [(= count limit) (reverse hits)]
+      [else
+       (define id (cursor-next! primary))
+       (cond
+         [(not id) (reverse hits)]
+         [else
+          (define exhausted? #f)
+          (define matches?
+            (for/and ([c (in-list secondary)])
+              (define found (cursor-seek! c id))
+              (unless found (set! exhausted? #t))
+              (and found (= found id))))
+          (cond
+            [exhausted? (reverse hits)]
+            [(and matches? (string-contains? (vector-ref names id) q))
+             (loop (cons id hits) (add1 count))]
+            [else (loop hits count)])])])))
 
 ;; Exact literal infix semantics, including short queries and repeated grams.
 ;; Results ordered by ordinal; production ranking remains a separate layer.
@@ -79,21 +122,16 @@
   (define q (string-foldcase query))
   (define names (segment-names index))
   (define grams (trigrams q))
-  (define candidates
-    (cond [(or (zero? limit) (string=? q "")) '()]
-          [(null? grams) (in-range (vector-length names))]
-          [else
-           (define postings
-             (for/list ([g (in-list grams)]) (hash-ref (segment-grams index) g #f)))
-           (if (memq #f postings)
-               '()
-               (let ([ordered (sort postings < #:key posting-count)])
-                 (for/fold ([ids (decode-postings (posting-data (car ordered)))])
-                           ([p (in-list (cdr ordered))] #:break (null? ids))
-                   (intersect ids (decode-postings (posting-data p))))))]))
-  (reverse
-   (for/fold ([hits '()] [count 0] #:result hits)
-             ([id candidates] #:break (= count limit))
-     (if (string-contains? (vector-ref names id) q)
-         (values (cons id hits) (add1 count))
-         (values hits count)))))
+  (cond
+    [(or (zero? limit) (string=? q "")) '()]
+    [(null? grams)
+     (reverse
+      (for/fold ([hits '()] [count 0] #:result hits)
+                ([id (in-range (vector-length names))] #:break (= count limit))
+        (if (string-contains? (vector-ref names id) q)
+            (values (cons id hits) (add1 count))
+            (values hits count))))]
+    [else
+     (define postings
+       (for/list ([g (in-list grams)]) (hash-ref (segment-grams index) g #f)))
+     (if (memq #f postings) '() (search-postings postings names q limit))]))
