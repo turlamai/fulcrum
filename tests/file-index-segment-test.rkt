@@ -35,3 +35,16 @@
   (check-equal? (segment-infix-search idx "rare-other") '(17))
   (check-equal? (segment-infix-search idx "common-rare-final") '(19999))
   (check-equal? (segment-infix-search idx "rare-common") '()))
+
+(test-case "checkpoint seek preserves boundary hits, sparse gaps and final ordinal"
+  (define special '(0 126 127 128 129 255 256 4095 4096 8191 8192 19999))
+  (define names
+    (for/list ([i (in-range 20000)])
+      (if (member i special) "common-marker-final" "common-final")))
+  (define idx (build-filename-segment names))
+  (check-equal? (segment-infix-search idx "common-marker-final") special)
+  (check-equal? (segment-infix-search idx "common-marker-final" #:limit 5)
+                (take special 5))
+  (check-equal? (segment-infix-search idx "marker-final-common") '())
+  (check-equal? (segment-infix-search idx "common" #:limit 130)
+                (range 130)))
