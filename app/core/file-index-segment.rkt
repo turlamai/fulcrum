@@ -12,17 +12,20 @@
 (struct segment (names grams) #:transparent)
 
 ;; Unsigned delta varints. Strictly increasing IDs; first ID may be zero.
+(define (write-delta! out delta)
+  (let loop ([delta delta])
+    (define rest (arithmetic-shift delta -7))
+    (write-byte (bitwise-ior (bitwise-and delta 127)
+                            (if (zero? rest) 0 128)) out)
+    (unless (zero? rest) (loop rest))))
+
 (define (encode-postings ids)
   (define out (open-output-bytes))
   (for/fold ([previous #f]) ([id (in-list ids)])
     (unless (and (exact-nonnegative-integer? id)
                  (or (not previous) (> id previous)))
       (raise-argument-error 'encode-postings "strictly increasing nonnegative IDs" ids))
-    (let loop ([delta (- id (or previous 0))])
-      (define rest (arithmetic-shift delta -7))
-      (write-byte (bitwise-ior (bitwise-and delta 127)
-                              (if (zero? rest) 0 128)) out)
-      (unless (zero? rest) (loop rest)))
+    (write-delta! out (- id (or previous 0)))
     id)
   (bytes->immutable-bytes (get-output-bytes out)))
 
@@ -60,19 +63,29 @@
     (define id (cursor-next! c))
     (if id (loop (cons id out)) (reverse out))))
 
-;; Each checkpoint records the absolute ID and byte offset after that ID.
-;; Restoring the cursor there requires no replay of earlier deltas.
-(define (make-posting ids)
-  (define data (encode-postings ids))
-  (define count (length ids))
-  (define c (cursor data 0 0 #f #()))
-  (define points
-    (for/fold ([points '()]) ([i (in-range count)])
-      (define id (cursor-next! c))
-      (if (zero? (modulo (add1 i) checkpoint-interval))
-          (cons (checkpoint id (cursor-offset c)) points)
-          points)))
-  (posting count data (vector->immutable-vector (list->vector (reverse points)))))
+;; Build compressed postings directly as input ordinals increase.
+;; Retain one output buffer per gram, not a cons cell per occurrence.
+;; Checkpoints are emitted in the same pass, without decoding the buffer.
+(struct posting-builder (out count last-id points) #:mutable)
+(define (new-posting-builder)
+  (posting-builder (open-output-bytes) 0 0 '()))
+(define (posting-builder-add! builder id)
+  (define out (posting-builder-out builder))
+  (define count (add1 (posting-builder-count builder)))
+  (write-delta! out (- id (posting-builder-last-id builder)))
+  (set-posting-builder-count! builder count)
+  (set-posting-builder-last-id! builder id)
+  (when (zero? (modulo count checkpoint-interval))
+    (set-posting-builder-points!
+     builder (cons (checkpoint id (file-position out))
+                   (posting-builder-points builder)))))
+(define (finish-posting builder)
+  (define out (posting-builder-out builder))
+  (define data (bytes->immutable-bytes (get-output-bytes out #t)))
+  (close-output-port out)
+  (posting (posting-builder-count builder) data
+           (vector->immutable-vector
+            (list->vector (reverse (posting-builder-points builder))))))
 
 (define (posting-cursor p)
   (cursor (posting-data p) 0 0 #f (posting-checkpoints p)))
@@ -88,10 +101,11 @@
   (define table (make-hash))
   (for ([name (in-vector folded)] [id (in-naturals)])
     (for ([gram (in-list (trigrams name))])
-      (hash-update! table gram (lambda (ids) (cons id ids)) '())))
+      (posting-builder-add!
+       (hash-ref! table gram new-posting-builder) id)))
   (segment folded
-           (for/hash ([(gram ids) (in-hash table)])
-             (values gram (make-posting (reverse ids))))))
+           (for/hash ([(gram builder) (in-hash table)])
+             (values gram (finish-posting builder)))))
 
 (define (segment-posting-bytes index)
   (for/sum ([p (in-hash-values (segment-grams index))])
