@@ -48,3 +48,18 @@
   (check-equal? (segment-infix-search idx "marker-final-common") '())
   (check-equal? (segment-infix-search idx "common" #:limit 130)
                 (range 130)))
+
+(test-case "single-pass builder preserves posting payload and checkpoints"
+  ;; Repeated trigrams must occur only once per file. A sparse gram
+  ;; crosses both the varint byte boundary and checkpoint boundary.
+  (define ids (for/list ([i (in-range 300)]) (* i 137)))
+  (define names
+    (for/vector ([i (in-range 41000)])
+      (if (zero? (modulo i 137))
+          (if (< (quotient i 137) 300) "aaaa" "x")
+          "x")))
+  (define idx (build-filename-segment names))
+  (check-equal? (segment-posting-bytes idx) (bytes-length (encode-postings ids)))
+  (check-equal? (segment-infix-search idx "aaa" #:limit 500) ids)
+  (check-equal? (segment-infix-search idx "aaaa" #:limit 129) (take ids 129))
+  (check-equal? (segment-infix-search (build-filename-segment '()) "aaa") '()))
