@@ -31,3 +31,13 @@
   (check-equal? (path-table-directory-count table) 3)
   (check-equal? (path-table-ref table 9999) (last paths))
   (check-equal? (path-table-ref table 0) (car paths)))
+
+(test-case "packed metadata has fixed width and validates ordinals"
+  (define table (build-path-table '("/one/two/a" "/one/two/b" "/one/c" "relative")))
+  (check-equal? (path-table-directory-count table) 3)
+  (check-equal? (path-table-record-bytes table) (* 12 7))
+  (check-equal? (path-table-ref table 0) "/one/two/a")
+  (check-equal? (path-table-ref table 3) "relative")
+  (check-exn exn:fail? (lambda () (path-table-ref table -1)))
+  (check-exn exn:fail? (lambda () (path-table-name table 4)))
+  (check-equal? (path-table-record-bytes (build-path-table '())) 0))
