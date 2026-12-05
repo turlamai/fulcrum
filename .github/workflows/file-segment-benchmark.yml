@@ -1,0 +1,39 @@
+name: Full file index benchmark
+on:
+  pull_request:
+    paths:
+      - 'app/core/file-index-path-table.rkt'
+      - 'app/core/file-index-segment.rkt'
+      - 'app/core/file-segment*.rkt'
+      - 'scripts/benchmark-file-segment-storage.rkt'
+      - '.github/workflows/file-segment-benchmark.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Bogdanp/setup-racket@v1.15
+        with:
+          version: stable
+          distribution: full
+      - name: Validate persistent segment roundtrip
+        run: raco test tests/file-index-path-table-test.rkt tests/file-index-segment-test.rkt tests/file-segment-test.rkt tests/file-segment-storage-test.rkt
+      - name: Benchmark one million synthetic paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          racket scripts/benchmark-file-segment-storage.rkt --entries 1000000 --queries 120 | tee segment-results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: segment-results-${{ matrix.os }}
+          path: segment-results.txt
+          if-no-files-found: warn
