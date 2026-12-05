@@ -95,6 +95,33 @@ as a content-search and recovery source. The target budgets at one million
 paths are: less than 150 MiB on disk, less than 80 MiB steady-state RAM, and a
 useful progressive result before a first scan completes.
 
+## Experimental segment implementation
+
+The dedicated immutable segment core landed in #273; #274 adds a versioned
+binary container and validated restoration. It remains separate from the
+production SQLite cache. V1 stores little-endian 12-byte directory/file
+records, shared UTF-8 strings, sorted trigram terms, delta-varint postings
+and checkpoints every 128 ordinals. The container begins with eight magic
+bytes, a four-byte payload length and a 20-byte SHA-1 corruption checksum.
+The payload limit is 512 MiB. Same-directory temporary-file replacement
+protects against ordinary interrupted writes; it does not yet guarantee
+power-loss durability. The checksum is not authentication. Loading validates
+and copies individual sections; it is not memory mapping.
+
+Reproduce the full synthetic path workload with:
+
+```sh
+racket scripts/benchmark-file-segment-storage.rkt --entries 1000000 --queries 120
+```
+
+The dedicated File Segment benchmark workflow runs on Linux, macOS and Windows
+and retains per-platform output. It measures build/save/load time, serialized
+bytes, post-GC Racket heap deltas, per-query-class latency and full-path recall
+against a literal scan oracle. Oracle mismatches fail the job; performance
+targets are reported, not yet enforced. Heap delta is not peak RSS or whole
+process memory. Synthetic results do not establish native product readiness.
+No measured speed, memory or disk improvement is claimed until runs finish.
+
 ## Platform ingestion
 
 ### Windows
