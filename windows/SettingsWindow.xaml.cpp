@@ -854,7 +854,8 @@ void SettingsWindow::ApplyLocalization(std::string const& language) {
   WorkflowStepPage().Text(frame0(tr("settings.wf.steps-page"),
                                  std::to_wstring(workflow_step_page_)));
   WorkflowStepBox().PlaceholderText(tr("settings.wf.step-placeholder"));
-  WorkflowAddStepButton().Content(winrt::box_value(tr("settings.wf.add-step")));
+  WorkflowAddStepButton().Content(winrt::box_value(tr(workflow_edit_index_ ? "settings.save" : "settings.wf.add-step")));
+  WorkflowCancelEditButton().Content(winrt::box_value(tr("settings.cancel")));
   WorkflowInputLabel().Text(tr("settings.wf.input"));
   WorkflowInputBox().PlaceholderText(tr("settings.wf.clipboard-note"));
   WorkflowDryRunButton().Content(winrt::box_value(tr("settings.wf.dry-run")));
@@ -1050,7 +1051,9 @@ void SettingsWindow::LoadWorkflowList() {
         entry.HorizontalContentAlignment(mx::HorizontalAlignment::Left);
         entry.Click([weak, name](auto const&, auto const&) {
           if (auto w = weak.get()) {
+            if (w->workflow_mutation_busy_) return;
             w->workflow_selected_ = name;
+            w->ResetWorkflowEdit();
             w->workflow_step_page_ = 1;
             w->workflow_trace_page_ = 1;
             w->WorkflowDeleteConfirm().IsChecked(
@@ -1076,6 +1079,7 @@ void SettingsWindow::LoadWorkflowList() {
 void SettingsWindow::LoadWorkflowDetail() {
   if (!api_) return;
   if (workflow_selected_.empty()) {
+    ResetWorkflowEdit();
     WorkflowSelectedText().Text(translated_setting(language_, "settings.wf.select"));
     WorkflowStepRows().Children().Clear();
     WorkflowTraceRows().Children().Clear();
@@ -1124,16 +1128,45 @@ void SettingsWindow::LoadWorkflowDetail() {
         text.Text(to_wide(row[1] + ": " + row[2]));
         text.TextWrapping(mx::TextWrapping::Wrap);
         text.VerticalAlignment(mx::VerticalAlignment::Center);
-        text.Width(280);
+        text.Width(170);
         line.Children().Append(text);
         std::string const title = row[1];
         auto const pos = title.find_last_of(' ');
         std::string const index = pos == std::string::npos
                                       ? "" : title.substr(pos + 1);
+        mxc::Button edit;
+        edit.Content(winrt::box_value(tr("settings.list.edit")));
+        mxa::AutomationProperties::SetAutomationId(edit, to_wide("workflow-edit-step-" + index));
+        edit.Click([weak, name, index, description = row[2]](auto const&, auto const&) {
+          if (auto w = weak.get(); w && w->workflow_selected_ == name && !w->workflow_mutation_busy_) {
+            try { w->workflow_edit_index_ = std::stoi(index); }
+            catch (...) { return; }
+            w->WorkflowStepBox().Text(to_wide(description));
+            w->WorkflowAddStepButton().Content(winrt::box_value(translated_setting(w->language_, "settings.save")));
+            w->WorkflowCancelEditButton().Visibility(mx::Visibility::Visible);
+          }
+        });
+        line.Children().Append(edit);
+        for (int delta : {-1, 1}) {
+          mxc::Button move;
+          move.Content(winrt::box_value(delta < 0 ? L"↑" : L"↓"));
+          mxa::AutomationProperties::SetAutomationId(move,
+              to_wide(std::string(delta < 0 ? "workflow-move-up-" : "workflow-move-down-") + index));
+          move.Click([weak, name, index, delta](auto const&, auto const&) {
+            if (auto w = weak.get(); w && w->workflow_selected_ == name && !w->workflow_edit_index_ && !w->workflow_mutation_busy_) {
+              int from = 0;
+              try { from = std::stoi(index); } catch (...) { return; }
+              if (from + delta < 1) return;
+              w->WorkflowCommand("workflow.move", name + std::string(1, '\x1F') +
+                  std::to_string(from) + " " + std::to_string(from + delta));
+            }
+          });
+          line.Children().Append(move);
+        }
         mxc::Button remove;
         remove.Content(winrt::box_value(tr("settings.wf.remove")));
         remove.Click([weak, name, index](auto const&, auto const&) {
-          if (auto w = weak.get()) {
+          if (auto w = weak.get(); w && w->workflow_selected_ == name && !w->workflow_edit_index_) {
             w->WorkflowCommand("workflow.remove",
                                name + std::string(1, '\x1F') + index);
           }
@@ -1164,7 +1197,8 @@ void SettingsWindow::LoadWorkflowDetail() {
 }
 
 void SettingsWindow::WorkflowCommand(std::string id, std::string arg) {
-  if (!api_) return;
+  if (!api_ || workflow_mutation_busy_) return;
+  workflow_mutation_busy_ = true;
   auto dispatcher = DispatcherQueue();
   auto weak = get_weak();
   auto api = api_;
@@ -1178,6 +1212,7 @@ void SettingsWindow::WorkflowCommand(std::string id, std::string arg) {
     catch (...) { error = translated_setting(lang, "settings.wf.action-failed"); }
     dispatcher.TryEnqueue([weak, id, status, error, lang] {
       if (auto w = weak.get()) {
+        w->workflow_mutation_busy_ = false;
         w->WorkflowStatusText().Text(
             error.empty() ? translated_setting(lang, "settings.wf.done") : error);
         if (error.empty() && id == "workflow.delete") {
@@ -1249,8 +1284,24 @@ void SettingsWindow::WorkflowAdd_Click(
     WorkflowStatusText().Text(translated_setting(language_, "settings.wf.enter-step"));
     return;
   }
-  WorkflowCommand("workflow.add",
-                  workflow_selected_ + std::string(1, '\x1F') + step);
+  if (workflow_mutation_busy_) return;
+  if (workflow_edit_index_ > 0) {
+    WorkflowCommand("workflow.edit", workflow_selected_ + std::string(1, '\x1F') +
+                    std::to_string(workflow_edit_index_) + " " + step);
+    ResetWorkflowEdit();
+  } else {
+    WorkflowCommand("workflow.add", workflow_selected_ + std::string(1, '\x1F') + step);
+  }
+}
+void SettingsWindow::ResetWorkflowEdit() {
+  workflow_edit_index_ = 0;
+  WorkflowStepBox().Text(L"");
+  WorkflowAddStepButton().Content(winrt::box_value(translated_setting(language_, "settings.wf.add-step")));
+  WorkflowCancelEditButton().Visibility(mx::Visibility::Collapsed);
+}
+void SettingsWindow::WorkflowCancelEdit_Click(
+    winrt::Windows::Foundation::IInspectable const&, mx::RoutedEventArgs const&) {
+  ResetWorkflowEdit();
 }
 void SettingsWindow::WorkflowDry_Click(
     winrt::Windows::Foundation::IInspectable const&, mx::RoutedEventArgs const&) {

@@ -253,6 +253,61 @@ do {
           !contains(settingsWindow, fragment: "releases/latest/download") else {
         throw DriverError.failure("settings exposes the internal update feed")
     }
+    // Real workflow edits through AX controls, followed by readback of
+    // the editor value for each persisted position.
+    func workflowControl(_ id: String) throws -> AXUIElement {
+        try waitFor("workflow control \(id)", timeout: 20) {
+            findByIdentifier(settingsWindow, id)
+        }
+    }
+    func pressWorkflowControl(_ id: String) throws {
+        let control = try workflowControl(id)
+        guard AXUIElementPerformAction(control, kAXPressAction as CFString) == .success else {
+            throw DriverError.failure("could not press \(id)")
+        }
+    }
+    func enterWorkflowText(_ id: String, _ value: String) throws {
+        try replaceText(workflowControl(id), with: value, pid: pid)
+    }
+    func assertWorkflowStep(_ index: Int, _ expected: String) throws {
+        try pressWorkflowControl("workflow-edit-step-\(index)")
+        _ = try waitFor("persisted workflow step \(index): \(expected)", timeout: 20) {
+            guard let field = findByIdentifier(settingsWindow, "workflow-step-expression"),
+                  stringAttribute(field, kAXValueAttribute) == expected else { return nil as Bool? }
+            return true
+        }
+        try pressWorkflowControl("workflow-cancel-edit")
+    }
+    try pressWorkflowControl("settings-sidebar-workflows")
+    let workflowName = "citest\(pid)"
+    try enterWorkflowText("workflow-create-name", workflowName)
+    try pressWorkflowControl("workflow-create")
+    _ = try workflowControl("workflow-select-\(workflowName)")
+    try pressWorkflowControl("workflow-select-\(workflowName)")
+    try enterWorkflowText("workflow-step-expression", "trim")
+    try pressWorkflowControl("workflow-add-step")
+    try assertWorkflowStep(1, "trim")
+    try pressWorkflowControl("workflow-edit-step-1")
+    try enterWorkflowText("workflow-step-expression", "upper")
+    try pressWorkflowControl("workflow-add-step")
+    _ = try waitFor("edited workflow step refresh", timeout: 20) {
+        findByIdentifier(settingsWindow, "workflow-cancel-edit") == nil ? true : nil
+    }
+    try assertWorkflowStep(1, "upper")
+    try enterWorkflowText("workflow-step-expression", "trim")
+    try pressWorkflowControl("workflow-add-step")
+    try assertWorkflowStep(2, "trim")
+    try pressWorkflowControl("workflow-move-up-2")
+    _ = try waitFor("reordered workflow rows", timeout: 20) {
+        // Both expressions are read back below, so this is only a refresh
+        // barrier: the first row must change from upper to trim.
+        guard let row = findByIdentifier(settingsWindow, "workflow-step-row-1") else {
+            return nil as Bool?
+        }
+        return contains(row, fragment: "trim") ? true : nil
+    }
+    try assertWorkflowStep(1, "trim")
+    try assertWorkflowStep(2, "upper")
     guard let syncRow = findByIdentifier(settingsWindow, "settings-sidebar-sync"),
           AXUIElementPerformAction(syncRow, kAXPressAction as CFString) == .success else {
         throw DriverError.failure("could not select Sync & Updates directly")
@@ -261,7 +316,7 @@ do {
         contains(settingsWindow, fragment: "Fulcrum checks signed releases automatically") ? true : nil
     }
     try writeJSON(snapshot(application), to: output.appendingPathComponent("settings-accessibility.json"))
-    try writeJSON(["platform": "macos", "actions": ["copy:clipboard-fixture", "set:FulcrumQuery=clip", "set:FulcrumQuery=12*12", "press:Return", "press:CommandComma", "assert:settings-start-at-login", "press:settings-sidebar-sync", "press:completed-update", "press:update-close", "reopen:update-close"], "assertions": ["packaged SwiftUI window activated", "FulcrumQuery exposed through Accessibility", "macOS pasteboard watcher recorded text through RVT1", "clip query listed clipboard history", "query crossed RVT1 into the embedded backend", "native result list contains 144", "run-action emitted 144 to the native clipboard", "all sixteen settings destinations and the search box are directly accessible", "global hotkey uses a recorder control", "OS-owned Start at login toggle available", "internal update feed is absent", "Sync & Updates opens without a toolbar overflow menu", "native update panel Close hides the actual AppKit window", "completed update panel can be reopened and closed again without a spinner"]], to: output.appendingPathComponent("interaction-trace.json"))
+    try writeJSON(["platform": "macos", "actions": ["copy:clipboard-fixture", "set:FulcrumQuery=clip", "set:FulcrumQuery=12*12", "press:Return", "press:CommandComma", "assert:settings-start-at-login", "press:workflow-edit-and-reorder", "press:settings-sidebar-sync", "press:completed-update", "press:update-close", "reopen:update-close"], "assertions": ["packaged SwiftUI window activated", "FulcrumQuery exposed through Accessibility", "macOS pasteboard watcher recorded text through RVT1", "clip query listed clipboard history", "query crossed RVT1 into the embedded backend", "native result list contains 144", "run-action emitted 144 to the native clipboard", "all sixteen settings destinations and the search box are directly accessible", "global hotkey uses a recorder control", "OS-owned Start at login toggle available", "internal update feed is absent", "workflow edit and reorder persisted through native controls", "Sync & Updates opens without a toolbar overflow menu", "native update panel Close hides the actual AppKit window", "completed update panel can be reopened and closed again without a spinner"]], to: output.appendingPathComponent("interaction-trace.json"))
     guard let running = NSRunningApplication(processIdentifier: pid), running.terminate() else { throw DriverError.failure("native application rejected termination") }
 } catch {
     if let application = diagnosticApplication, let output = diagnosticOutput { try? writeJSON(snapshot(application), to: output.appendingPathComponent("accessibility-failure.json")) }
