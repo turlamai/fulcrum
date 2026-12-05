@@ -1,0 +1,95 @@
+#lang racket/base
+;; Lossless path dictionary for experimental immutable filename segments.
+;; The caller chooses path syntax explicitly, independent of the host OS.
+(require racket/list racket/vector)
+(provide build-path-table path-table-count path-table-ref path-table-name
+         path-table-string-bytes path-table-directory-count path-table-record-bytes)
+
+;; Directory nodes share parent prefixes. String references are byte offsets
+;; and lengths in a single UTF-8 pool. No filesystem access or normalization.
+(struct span (offset length) #:transparent)
+;; Fixed-width little-endian records: parent+1 (0 = no parent),
+;; UTF-8 offset, UTF-8 length. 12 bytes per directory or file.
+(define record-width 12)
+(define (write-u32! out value)
+  (write-bytes (integer->integer-bytes value 4 #f #f) out))
+(define (write-record! out parent ref)
+  (write-u32! out (if parent (add1 parent) 0))
+  (write-u32! out (span-offset ref))
+  (write-u32! out (span-length ref)))
+(define (read-record data id)
+  (unless (and (exact-nonnegative-integer? id)
+               (< id (quotient (bytes-length data) record-width)))
+    (raise-argument-error 'path-table-ref "valid record ordinal" id))
+  (define base (* id record-width))
+  (define (field delta)
+    (integer-bytes->integer data #f #f (+ base delta) (+ base delta 4)))
+  (define parent (field 0))
+  (values (and (positive? parent) (sub1 parent)) (span (field 4) (field 8))))
+(struct path-table (pool directories records) #:transparent)
+
+(define (build-path-table paths #:windows? [windows? #f])
+  (define out (open-output-bytes))
+  (define strings (make-hash))
+  (define (intern text)
+    (hash-ref! strings text
+               (lambda ()
+                 (define data (string->bytes/utf-8 text))
+                 (define offset (file-position out))
+                 (write-bytes data out)
+                 (span offset (bytes-length data)))))
+  (define nodes (make-hash))
+  (define directories (open-output-bytes))
+  (define records (open-output-bytes))
+  (define next-id 0)
+  (define (intern-dir parent component)
+    (define key (cons parent component))
+    (hash-ref! nodes key
+               (lambda ()
+                 (define id next-id)
+                 (set! next-id (add1 next-id))
+                 (write-record! directories parent (intern component))
+                 id)))
+  (define (separator? c)
+    (or (char=? c #\/) (and windows? (char=? c #\\))))
+  (for ([path paths])
+      (unless (string? path)
+        (raise-argument-error 'build-path-table "string?" path))
+      ;; Include separators in directory components: repeated separators,
+      ;; UNC, drive roots and display spelling round-trip exactly.
+      (define-values (parent start)
+        (for/fold ([parent #f] [start 0])
+                  ([c (in-string path)] [i (in-naturals)]
+                   #:when (separator? c))
+          (values (intern-dir parent (substring path start (add1 i)))
+                  (add1 i))))
+      (write-record! records parent (intern (substring path start))))
+  (define (freeze port)
+    (define data (bytes->immutable-bytes (get-output-bytes port #t)))
+    (close-output-port port)
+    data)
+  (path-table (freeze out) (freeze directories) (freeze records)))
+
+(define (path-table-count table)
+  (quotient (bytes-length (path-table-records table)) record-width))
+(define (path-table-directory-count table)
+  (quotient (bytes-length (path-table-directories table)) record-width))
+(define (path-table-string-bytes table)
+  (bytes-length (path-table-pool table)))
+(define (span-text table ref)
+  (bytes->string/utf-8 (path-table-pool table) #f
+                      (span-offset ref) (+ (span-offset ref) (span-length ref))))
+(define (path-table-record-bytes table)
+  (+ (bytes-length (path-table-records table))
+     (bytes-length (path-table-directories table))))
+(define (path-table-name table id)
+  (define-values (_ name) (read-record (path-table-records table) id))
+  (span-text table name))
+(define (path-table-ref table id)
+  (define-values (parent name) (read-record (path-table-records table) id))
+  (let loop ([parent parent] [parts (list (span-text table name))])
+    (if parent
+        (let-values ([(ancestor component)
+                      (read-record (path-table-directories table) parent)])
+          (loop ancestor (cons (span-text table component) parts)))
+        (apply string-append parts))))
