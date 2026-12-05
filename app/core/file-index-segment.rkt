@@ -4,7 +4,8 @@
 ;; This module is deliberately independent of SQLite and platform APIs.
 (require racket/list racket/string racket/vector)
 (provide build-filename-segment segment-infix-search segment-posting-bytes
-         encode-postings decode-postings)
+         encode-postings decode-postings
+         segment-export-postings segment-import-postings)
 
 (struct posting (count data checkpoints) #:transparent)
 (struct checkpoint (id offset) #:transparent)
@@ -186,3 +187,54 @@
      (define postings
        (for/list ([g (in-list grams)]) (hash-ref (segment-grams index) g #f)))
      (if (memq #f postings) '() (search-postings postings names q limit))]))
+
+;; Deterministic term order and immutable compressed bytes. Checkpoints
+;; are represented as pairs of absolute ordinal and next byte offset.
+(define (segment-export-postings index)
+  (for/list ([gram (in-list (sort (hash-keys (segment-grams index)) string<?))])
+    (define p (hash-ref (segment-grams index) gram))
+    (list gram (posting-count p) (posting-data p)
+          (for/list ([point (in-vector (posting-checkpoints p))])
+            (cons (checkpoint-id point) (checkpoint-offset point))))))
+
+;; Validate compressed ordinals and exact checkpoint positions without
+;; constructing an expanded list or rebuilding the trigram dictionary.
+(define (segment-import-postings names entries)
+  (define folded
+    (vector->immutable-vector
+     (for/vector ([name names])
+       (string->immutable-string (string-foldcase name)))))
+  (define table (make-hash))
+  (define (invalid)
+    (raise-user-error 'segment-import-postings "invalid compressed posting or checkpoint"))
+  (for ([entry (in-list entries)])
+    (unless (and (list? entry) (= (length entry) 4)) (invalid))
+    (define gram (car entry))
+    (define count (cadr entry))
+    (define data (caddr entry))
+    (define points (cadddr entry))
+    (unless (and (string? gram) (= (string-length gram) 3)
+                 (not (hash-has-key? table gram))
+                 (exact-positive-integer? count)
+                 (<= count (vector-length folded))
+                 (bytes? data) (list? points)
+                 (= (length points) (quotient count checkpoint-interval)))
+      (invalid))
+    (define frozen (bytes->immutable-bytes data))
+    (define c (cursor frozen 0 0 #f #()))
+    (define remaining points)
+    (define verified '())
+    (for ([i (in-range 1 (add1 count))])
+      (define id (cursor-next! c))
+      (unless (and id (< id (vector-length folded))) (invalid))
+      (when (zero? (modulo i checkpoint-interval))
+        (define expected (cons id (cursor-offset c)))
+        (unless (equal? (car remaining) expected) (invalid))
+        (set! remaining (cdr remaining))
+        (set! verified (cons (checkpoint id (cursor-offset c)) verified))))
+    (unless (= (cursor-offset c) (bytes-length frozen)) (invalid))
+    (hash-set! table (string->immutable-string gram)
+               (posting count frozen
+                        (vector->immutable-vector
+                         (list->vector (reverse verified))))))
+  (segment folded (make-immutable-hash (hash->list table))))
