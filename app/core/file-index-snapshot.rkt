@@ -3,7 +3,7 @@
 (require racket/list racket/string "file-segment-catalog.rkt" "file-segment.rkt")
 (provide make-index-snapshot snapshot-count snapshot-ref
          snapshot-add snapshot-delete snapshot-rename
-         snapshot-search-ids snapshot-search)
+         snapshot-search-ids snapshot-search snapshot-next-ordinal)
 
 (struct snapshot (base changes next-id live windows?) #:transparent)
 
@@ -78,3 +78,5 @@
 (define (snapshot-search s query #:limit [limit 256])
   (for/list ([id (in-list (snapshot-search-ids s query #:limit limit))])
     (snapshot-ref s id)))
+
+(define (snapshot-next-ordinal s) (snapshot-next-id s))
