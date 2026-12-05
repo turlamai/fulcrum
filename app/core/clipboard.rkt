@@ -68,23 +68,48 @@
 
 (define (load-items path)
   (define raw (read-json-file path #f))
-  ;; A malformed record must not prevent valid history from loading.
-  ;; Never rewrite a wholly unreadable snapshot on startup.
+  ;; Reserve every valid original ID before assigning replacement IDs.
+  ;; Preserve distinct content even when a damaged snapshot reused an ID.
+  (define entries
+    (filter (lambda (entry)
+              (and (hash? entry)
+                   (string? (hash-ref entry 'id #f))
+                   (non-empty-string? (hash-ref entry 'id))
+                   (string? (hash-ref entry 'text #f))))
+            (if (list? raw) raw '())))
+  (define reserved (make-hash))
+  (for ([entry (in-list entries)])
+    (hash-set! reserved (hash-ref entry 'id) #t))
+  (define seen (make-hash))
+  (define repaired? (and (list? raw) (not (= (length raw) (length entries)))))
   (define items
-    (for/list ([entry (in-list (if (list? raw) raw '()))]
-               #:when (and (hash? entry)
-                           (string? (hash-ref entry 'id #f))
-                           (non-empty-string? (hash-ref entry 'id))
-                           (string? (hash-ref entry 'text #f))))
+    (for/list ([entry (in-list entries)])
+      (define original-id (hash-ref entry 'id))
+      (define id
+        (if (hash-has-key? seen original-id)
+            (let loop ([suffix 1])
+              (define candidate (format "~a-recovered-~a" original-id suffix))
+              (if (hash-has-key? reserved candidate)
+                  (loop (add1 suffix))
+                  (begin
+                    (hash-set! reserved candidate #t)
+                    (set! repaired? #t)
+                    candidate)))
+            original-id))
       (define ts (hash-ref entry 'ts 0))
+      (define normalized-ts
+        (if (and (real? ts) (<= 0 ts +inf.0) (< ts +inf.0)) ts 0))
+      (define pinned (hash-ref entry 'pinned #f))
       (define text (hash-ref entry 'text))
-      (clipboard-item (hash-ref entry 'id)
-                      text
-                      (if (and (real? ts) (<= 0 ts +inf.0) (< ts +inf.0))
-                          ts 0)
-                      (eq? (hash-ref entry 'pinned #f) #t)
-                      (sensitive-text? text))))
-  (values items (and (list? raw) (not (= (length raw) (length items))))))
+      (define sensitive? (sensitive-text? text))
+      (hash-set! seen id #t)
+      (unless (and (equal? ts normalized-ts)
+                   (boolean? pinned)
+                   (equal? (hash-ref entry 'sensitive #f) sensitive?))
+        (set! repaired? #t))
+      (clipboard-item id text normalized-ts (eq? pinned #t) sensitive?)))
+  ;; A wholly unreadable snapshot remains untouched.
+  (values items repaired?))
 
 (define (persist! store)
   (write-json-atomic!
