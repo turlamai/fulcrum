@@ -3,7 +3,7 @@
 (provide build-file-segment file-segment-count file-segment-ref
          file-segment-search file-segment-search-ids
          file-segment-posting-bytes file-segment-string-bytes
-         file-segment-directory-count)
+         file-segment-directory-count file-segment-export file-segment-import)
 
 ;; Both components share the input ordinal. Preserve duplicate paths;
 ;; deduplication and ranking are responsibilities of the catalog layer.
@@ -31,3 +31,19 @@
   (path-table-string-bytes (file-segment-paths index)))
 (define (file-segment-directory-count index)
   (path-table-directory-count (file-segment-paths index)))
+
+;; Keep storage framing separate from in-memory search representation.
+(define (file-segment-export index)
+  (define-values (pool dirs records)
+    (path-table-export (file-segment-paths index)))
+  (values pool dirs records (segment-export-postings (file-segment-names index))))
+
+(define (file-segment-import pool dirs records postings)
+  (define table (path-table-import pool dirs records))
+  (file-segment
+   table
+   (segment-import-postings
+    (in-generator
+     (for ([id (in-range (path-table-count table))])
+       (yield (path-table-name table id))))
+    postings)))
