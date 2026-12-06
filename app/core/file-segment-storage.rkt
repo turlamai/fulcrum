@@ -88,7 +88,18 @@
           (u32 out length)
           (write-bytes checksum out)
           (flush-output out)))
-      (rename-file-or-directory temp target #t))
+      ;; Windows antivirus/indexers may briefly hold a newly closed file.
+      ;; Retry only filesystem failures, without deleting the old target.
+      (let retry ([remaining 8] [delay 0.025])
+        (with-handlers ([exn:fail:filesystem?
+                         (lambda (e)
+                           (if (and (eq? (system-type 'os) 'windows)
+                                    (positive? remaining)
+                                    (file-exists? temp))
+                               (begin (sleep delay)
+                                      (retry (sub1 remaining) (min 0.4 (* 2 delay))))
+                               (raise e)))])
+          (rename-file-or-directory temp target #t))))
     (lambda () (when (file-exists? temp) (delete-file temp))))
   (void))
 
