@@ -1,10 +1,11 @@
 #lang racket/base
-;; Version 1 experimental segment container. All integers are unsigned LE.
+;; Version 2 experimental segment container (V1 remains readable). All integers are unsigned LE.
 ;; SHA-1 detects accidental corruption, not malicious modification.
 (require file/sha1 racket/file racket/path ffi/unsafe ffi/winapi "file-segment.rkt")
 (provide file-segment-save! file-segment-load)
 
-(define magic #"FULIDX01")
+(define magic-v1 #"FULIDX01")
+(define magic-v2 #"FULIDX02")
 (define max-payload (* 512 1024 1024))
 (define (invalid)
   (raise-user-error 'file-segment-load "invalid, truncated or unsupported index file"))
@@ -26,6 +27,9 @@
 (define (encode index out)
   (define-values (pool dirs records entries) (file-segment-export index))
   (for ([b (in-list (list pool dirs records))]) (write-block out b))
+  (write-dictionary out entries)
+  (write-dictionary out (file-segment-export-short-postings index)))
+(define (write-dictionary out entries)
   (u32 out (length entries))
   (for ([entry (in-list entries)])
     (write-block out (string->bytes/utf-8 (car entry)))
@@ -36,14 +40,10 @@
     (for ([p (in-list points)])
       (u32 out (car p))
       (u32 out (cdr p)))))
-(define (decode in total)
-  (define pool (read-block in total))
-  (define dirs (read-block in total))
-  (define records (read-block in total))
+(define (read-dictionary in total)
   (define terms (read-u32 in))
   (unless (<= terms (quotient (- total (file-position in)) 16)) (invalid))
-  (define entries
-    (for/list ([i (in-range terms)])
+  (for/list ([i (in-range terms)])
       (define gram (bytes->string/utf-8 (read-block in total) #f))
       (define count (read-u32 in))
       (define data (read-block in total))
@@ -51,9 +51,15 @@
       (unless (<= points (quotient (- total (file-position in)) 8)) (invalid))
       (list gram count data
             (for/list ([j (in-range points)])
-              (cons (read-u32 in) (read-u32 in))))))
+              (cons (read-u32 in) (read-u32 in)))))
+(define (decode in total v2?)
+  (define pool (read-block in total))
+  (define dirs (read-block in total))
+  (define records (read-block in total))
+  (define entries (read-dictionary in total))
+  (define short (and v2? (read-dictionary in total)))
   (unless (= (file-position in) total) (invalid))
-  (file-segment-import pool dirs records entries))
+  (file-segment-import pool dirs records entries #:short-postings short))
 
 ;; Resolve the native API only on Windows. Keep the operation on the
 ;; same volume and never fall back to deleting the destination.
@@ -94,14 +100,14 @@
         (file-or-directory-permissions temp #o600))
       (call-with-output-file temp #:exists 'truncate
         (lambda (out)
-          (write-bytes magic out)
+          (write-bytes magic-v2 out)
           ;; Reserve length and checksum fields; stream sections directly.
           (write-bytes (make-bytes 24 0) out)
           (encode index out)
           (flush-output out)))
       (define length (- (file-size temp) 32))
       (when (> length max-payload)
-        (raise-user-error 'file-segment-save! "segment exceeds v1 size limit"))
+        (raise-user-error 'file-segment-save! "segment exceeds container size limit"))
       (define checksum
         (call-with-input-file temp
           (lambda (in)
@@ -120,7 +126,9 @@
 (define (file-segment-load path)
   (call-with-input-file path
     (lambda (in)
-      (unless (bytes=? (exact-read in 8) magic) (invalid))
+      (define version (exact-read in 8))
+      (define v2? (bytes=? version magic-v2))
+      (unless (or v2? (bytes=? version magic-v1)) (invalid))
       (define length (read-u32 in))
       (unless (<= length max-payload) (invalid))
       (define checksum (exact-read in 20))
@@ -134,4 +142,4 @@
       (unless (bytes=? checksum (sha1-bytes in)) (invalid))
       (unless (= (file-position in) (+ start length)) (invalid))
       (file-position in start)
-      (decode in (+ start length)))))
+      (decode in (+ start length) v2?))))
