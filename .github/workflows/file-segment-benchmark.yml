@@ -5,6 +5,8 @@ on:
       - 'app/core/file-index-path-table.rkt'
       - 'app/core/file-index-segment.rkt'
       - 'app/core/file-segment*.rkt'
+      - 'tests/file-index-*-test.rkt'
+      - 'tests/file-segment*-test.rkt'
       - 'scripts/benchmark-file-segment-storage.rkt'
       - '.github/workflows/file-segment-benchmark.yml'
   workflow_dispatch:
@@ -25,7 +27,7 @@ jobs:
           version: stable
           distribution: full
       - name: Validate persistent segment roundtrip
-        run: raco test tests/file-index-path-table-test.rkt tests/file-index-segment-test.rkt tests/file-segment-test.rkt tests/file-segment-storage-test.rkt
+        run: raco test tests/file-index-path-table-test.rkt tests/file-index-segment-test.rkt tests/file-index-short-search-test.rkt tests/file-segment-test.rkt tests/file-segment-storage-test.rkt
       - name: Benchmark one million synthetic paths
         shell: bash
         run: |
