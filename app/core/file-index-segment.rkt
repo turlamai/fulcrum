@@ -5,12 +5,13 @@
 (require racket/list racket/string racket/vector)
 (provide build-filename-segment segment-infix-search segment-posting-bytes
          encode-postings decode-postings
-         segment-export-postings segment-import-postings)
+         segment-export-postings segment-import-postings
+         build-filename-segment/accessor segment-import-postings/accessor)
 
 (struct posting (count data checkpoints) #:transparent)
 (struct checkpoint (id offset) #:transparent)
 (define checkpoint-interval 128)
-(struct segment (names grams) #:transparent)
+(struct segment (count name-ref grams) #:transparent)
 
 ;; Unsigned delta varints. Strictly increasing IDs; first ID may be zero.
 (define (write-delta! out delta)
@@ -99,12 +100,18 @@
 (define (build-filename-segment names)
   (define folded (vector->immutable-vector
                   (for/vector ([name names]) (string->immutable-string (string-foldcase name)))))
+  (build-filename-segment/accessor
+   (vector-length folded) (lambda (id) (vector-ref folded id))))
+
+;; The accessor must refer to an immutable source for the segment lifetime.
+;; The full path table owns the only persistent filename bytes.
+(define (build-filename-segment/accessor count name-ref)
   (define table (make-hash))
-  (for ([name (in-vector folded)] [id (in-naturals)])
-    (for ([gram (in-list (trigrams name))])
+  (for ([id (in-range count)])
+    (for ([gram (in-list (trigrams (string-foldcase (name-ref id))))])
       (posting-builder-add!
        (hash-ref! table gram new-posting-builder) id)))
-  (segment folded
+  (segment count name-ref
            (for/hash ([(gram builder) (in-hash table)])
              (values gram (finish-posting builder)))))
 
@@ -140,7 +147,7 @@
           [(cursor-next! c) (loop)]
           [else #f])))
 
-(define (search-postings postings names q limit)
+(define (search-postings postings name-ref q limit)
   (define ordered (sort postings < #:key posting-count))
   (define primary (posting-cursor (car ordered)))
   (define secondary
@@ -162,7 +169,7 @@
               (and found (= found id))))
           (cond
             [exhausted? (reverse hits)]
-            [(and matches? (string-contains? (vector-ref names id) q))
+            [(and matches? (string-contains? (string-foldcase (name-ref id)) q))
              (loop (cons id hits) (add1 count))]
             [else (loop hits count)])])])))
 
@@ -172,21 +179,21 @@
   (unless (exact-nonnegative-integer? limit)
     (raise-argument-error 'segment-infix-search "exact-nonnegative-integer?" limit))
   (define q (string-foldcase query))
-  (define names (segment-names index))
+  (define name-ref (segment-name-ref index))
   (define grams (trigrams q))
   (cond
     [(or (zero? limit) (string=? q "")) '()]
     [(null? grams)
      (reverse
       (for/fold ([hits '()] [count 0] #:result hits)
-                ([id (in-range (vector-length names))] #:break (= count limit))
-        (if (string-contains? (vector-ref names id) q)
+                ([id (in-range (segment-count index))] #:break (= count limit))
+        (if (string-contains? (string-foldcase (name-ref id)) q)
             (values (cons id hits) (add1 count))
             (values hits count))))]
     [else
      (define postings
        (for/list ([g (in-list grams)]) (hash-ref (segment-grams index) g #f)))
-     (if (memq #f postings) '() (search-postings postings names q limit))]))
+     (if (memq #f postings) '() (search-postings postings name-ref q limit))]))
 
 ;; Deterministic term order and immutable compressed bytes. Checkpoints
 ;; are represented as pairs of absolute ordinal and next byte offset.
@@ -204,6 +211,10 @@
     (vector->immutable-vector
      (for/vector ([name names])
        (string->immutable-string (string-foldcase name)))))
+  (segment-import-postings/accessor
+   (vector-length folded) (lambda (id) (vector-ref folded id)) entries))
+
+(define (segment-import-postings/accessor name-count name-ref entries)
   (define table (make-hash))
   (define (invalid)
     (raise-user-error 'segment-import-postings "invalid compressed posting or checkpoint"))
@@ -216,7 +227,7 @@
     (unless (and (string? gram) (= (string-length gram) 3)
                  (not (hash-has-key? table gram))
                  (exact-positive-integer? count)
-                 (<= count (vector-length folded))
+                 (<= count name-count)
                  (bytes? data) (list? points)
                  (= (length points) (quotient count checkpoint-interval)))
       (invalid))
@@ -226,7 +237,7 @@
     (define verified '())
     (for ([i (in-range 1 (add1 count))])
       (define id (cursor-next! c))
-      (unless (and id (< id (vector-length folded))) (invalid))
+      (unless (and id (< id name-count)) (invalid))
       (when (zero? (modulo i checkpoint-interval))
         (define expected (cons id (cursor-offset c)))
         (unless (equal? (car remaining) expected) (invalid))
@@ -237,4 +248,4 @@
                (posting count frozen
                         (vector->immutable-vector
                          (list->vector (reverse verified))))))
-  (segment folded (make-immutable-hash (hash->list table))))
+  (segment name-count name-ref (make-immutable-hash (hash->list table))))
