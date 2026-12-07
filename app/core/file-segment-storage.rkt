@@ -124,8 +124,10 @@
   (void))
 
 (define (file-segment-load path)
-  (call-with-input-file path
-    (lambda (in)
+  (define in (open-input-file path))
+  (dynamic-wind
+    void
+    (lambda ()
       (define version (exact-read in 8))
       (define v2? (bytes=? version magic-v2))
       (unless (or v2? (bytes=? version magic-v1)) (invalid))
@@ -142,4 +144,5 @@
       (unless (bytes=? checksum (sha1-bytes in)) (invalid))
       (unless (= (file-position in) (+ start length)) (invalid))
       (file-position in start)
-      (decode in (+ start length) v2?))))
+      (decode in (+ start length) v2?))
+    (lambda () (close-input-port in))))
