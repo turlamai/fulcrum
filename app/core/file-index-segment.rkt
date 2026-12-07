@@ -11,7 +11,8 @@
 (struct posting (count data checkpoints) #:transparent)
 (struct checkpoint (id offset) #:transparent)
 (define checkpoint-interval 128)
-(struct segment (count name-ref grams) #:transparent)
+(struct segment (count name-ref grams short-blocks) #:transparent)
+(define short-block-size 256)
 
 ;; Unsigned delta varints. Strictly increasing IDs; first ID may be zero.
 (define (write-delta! out delta)
@@ -97,6 +98,44 @@
    (for/list ([i (in-range (max 0 (- (string-length folded) 2)))])
      (substring folded i (+ i 3)))))
 
+;; A short-term directory stores block ordinals rather than file ordinals.
+;; This bounds dense-term storage and avoids scanning unrelated blocks.
+(define (short-terms name)
+  (remove-duplicates
+   (for*/list ([width (in-list '(1 2))]
+               [i (in-range (max 0 (add1 (- (string-length name) width))))])
+     (substring name i (+ i width)))))
+(define (build-short-blocks count name-ref)
+  (define table (make-hash))
+  (for ([start (in-range 0 count short-block-size)] [block (in-naturals)])
+    (define terms (make-hash))
+    (for ([id (in-range start (min count (+ start short-block-size)))])
+      (for ([term (in-list (short-terms (string-foldcase (name-ref id))))])
+        (hash-set! terms term #t)))
+    (for ([term (in-hash-keys terms)])
+      (posting-builder-add! (hash-ref! table term new-posting-builder) block)))
+  (for/hash ([(term builder) (in-hash table)])
+    (values term (finish-posting builder))))
+(define (search-short index q limit)
+  (define p (hash-ref (segment-short-blocks index) q #f))
+  (if (not p)
+      '()
+      (let ([c (posting-cursor p)] [name-ref (segment-name-ref index)])
+        (let loop ([hits '()] [n 0])
+          (define block (and (< n limit) (cursor-next! c)))
+          (if (not block)
+              (reverse hits)
+              (let-values ([(next-hits next-n)
+                            (for/fold ([out hits] [found n])
+                                      ([id (in-range (* block short-block-size)
+                                                     (min (segment-count index)
+                                                          (* (add1 block) short-block-size)))]
+                                       #:break (= found limit))
+                              (if (string-contains? (string-foldcase (name-ref id)) q)
+                                  (values (cons id out) (add1 found))
+                                  (values out found)))])
+                (loop next-hits next-n)))))))
+
 (define (build-filename-segment names)
   (define folded (vector->immutable-vector
                   (for/vector ([name names]) (string->immutable-string (string-foldcase name)))))
@@ -113,7 +152,8 @@
        (hash-ref! table gram new-posting-builder) id)))
   (segment count name-ref
            (for/hash ([(gram builder) (in-hash table)])
-             (values gram (finish-posting builder)))))
+             (values gram (finish-posting builder)))
+           (build-short-blocks count name-ref)))
 
 (define (segment-posting-bytes index)
   (for/sum ([p (in-hash-values (segment-grams index))])
@@ -183,13 +223,7 @@
   (define grams (trigrams q))
   (cond
     [(or (zero? limit) (string=? q "")) '()]
-    [(null? grams)
-     (reverse
-      (for/fold ([hits '()] [count 0] #:result hits)
-                ([id (in-range (segment-count index))] #:break (= count limit))
-        (if (string-contains? (string-foldcase (name-ref id)) q)
-            (values (cons id hits) (add1 count))
-            (values hits count))))]
+    [(null? grams) (search-short index q limit)]
     [else
      (define postings
        (for/list ([g (in-list grams)]) (hash-ref (segment-grams index) g #f)))
@@ -248,4 +282,5 @@
                (posting count frozen
                         (vector->immutable-vector
                          (list->vector (reverse verified))))))
-  (segment name-count name-ref (make-immutable-hash (hash->list table))))
+  (segment name-count name-ref (make-immutable-hash (hash->list table))
+           (build-short-blocks name-count name-ref)))
