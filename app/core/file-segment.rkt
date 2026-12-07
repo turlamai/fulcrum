@@ -3,7 +3,8 @@
 (provide build-file-segment file-segment-count file-segment-ref
          file-segment-search file-segment-search-ids
          file-segment-posting-bytes file-segment-string-bytes
-         file-segment-directory-count file-segment-export file-segment-import)
+         file-segment-directory-count file-segment-export file-segment-import
+         file-segment-export-short-postings)
 
 ;; Both components share the input ordinal. Preserve duplicate paths;
 ;; deduplication and ranking are responsibilities of the catalog layer.
@@ -37,11 +38,14 @@
     (path-table-export (file-segment-paths index)))
   (values pool dirs records (segment-export-postings (file-segment-names index))))
 
-(define (file-segment-import pool dirs records postings)
+(define (file-segment-export-short-postings index)
+  (segment-export-short-postings (file-segment-names index)))
+
+(define (file-segment-import pool dirs records postings #:short-postings [short #f])
   (define table (path-table-import pool dirs records))
   (file-segment
    table
    (segment-import-postings/accessor
     (path-table-count table)
     (lambda (id) (path-table-name table id))
-    postings)))
+    postings #:short-postings short)))
