@@ -14,7 +14,7 @@
   (format "~a-~a-~a.txt"
           (list-ref '("document" "设计报告" "archive" "notes" "freshness") (modulo i 5))
           (~r i #:min-width 8 #:pad-string "0")
-          (cond [(= i (sub1 entries)) "rare-marker-final"]
+          (cond [(= i (sub1 entries)) "rare-marker-final-罕见"]
                 [(zero? (modulo i 17)) "literal%_final"]
                 [else "final"])))
 (define (path i)
@@ -62,12 +62,17 @@
    (define samples (make-hash))
    (for ([i (in-range queries)])
      (define-values (kind q)
-       (case (modulo i 7)
+       (case (modulo i 12)
          [(0) (values 'dense "final")]
          [(1) (values 'rare-tail "rare-marker-final")]
          [(2) (values 'unicode "计报告")]
          [(3) (values 'miss "missing-zqx")]
-         [(4) (values 'short "文")]
+         [(4) (values 'short-miss-one "文")]
+         [(6) (values 'short-dense-one "计")]
+         [(7) (values 'short-dense-two "报告")]
+         [(8) (values 'short-rare-one "罕")]
+         [(9) (values 'short-rare-two "罕见")]
+         [(10) (values 'short-miss-two "文档")]
          [(5) (values 'literal "%_f")]
          [else (values 'numeric (~r (modulo (* i 7919) entries) #:min-width 8 #:pad-string "0"))]))
      (define-values (actual ms) (timed (lambda () (file-segment-search restored q))))
