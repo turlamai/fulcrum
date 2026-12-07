@@ -1,5 +1,5 @@
 #lang racket/base
-(require rackunit racket/file racket/list
+(require rackunit racket/file racket/list file/sha1
          "../app/core/file-segment.rkt"
          "../app/core/file-segment-storage.rkt")
 (test-case "binary segment roundtrip and ordinary replacement"
@@ -73,4 +73,55 @@
         (file-segment-save! good target)
         (check-equal? (file-segment-search (file-segment-load target) "known")
                       '("/known.txt"))))
+    (lambda () (delete-directory/files dir))))
+
+;; Construct the historical V1 container independently of the V2 writer.
+(define (fixture-v1 index)
+  (define-values (pool dirs records entries) (file-segment-export index))
+  (define out (open-output-bytes))
+  (define (u32 n) (write-bytes (integer->integer-bytes n 4 #f #f) out))
+  (define (block b) (u32 (bytes-length b)) (write-bytes b out))
+  (for ([b (in-list (list pool dirs records))]) (block b))
+  (u32 (length entries))
+  (for ([entry (in-list entries)])
+    (block (string->bytes/utf-8 (car entry)))
+    (u32 (cadr entry))
+    (block (caddr entry))
+    (u32 (length (cadddr entry)))
+    (for ([point (in-list (cadddr entry))])
+      (u32 (car point))
+      (u32 (cdr point))))
+  (define payload (get-output-bytes out))
+  (bytes-append #"FULIDX01"
+                (integer->integer-bytes (bytes-length payload) 4 #f #f)
+                (sha1-bytes (open-input-bytes payload)) payload))
+
+(test-case "V1 legacy fixture upgrades to V2 without losing short matches"
+  (define dir (make-temporary-file "fulcrum-format-upgrade-~a" 'directory))
+  (dynamic-wind
+    void
+    (lambda ()
+      (define v1 (build-path dir "v1.bin"))
+      (define v2 (build-path dir "v2.bin"))
+      (define idx (build-file-segment
+                   (append (for/list ([i (in-range 520)]) (format "/common-~a.txt" i))
+                           '("/罕见.txt" "/Straße.txt"))))
+      (call-with-output-file v1 (lambda (out) (write-bytes (fixture-v1 idx) out)))
+      (define legacy (file-segment-load v1))
+      (file-segment-save! legacy v2)
+      (check-equal? (subbytes (file->bytes v2) 0 8) #"FULIDX02")
+      (define restored (file-segment-load v2))
+      (for ([q (in-list '("c" "om" "罕" "罕见" "SS" "missing" "文" ""))])
+        (check-equal? (file-segment-search legacy q) (file-segment-search idx q))
+        (check-equal? (file-segment-search restored q) (file-segment-search idx q)))
+      (check-equal? (file-segment-export-short-postings restored)
+                    (file-segment-export-short-postings idx))
+      (define-values (pool dirs records entries) (file-segment-export idx))
+      (for ([bad (in-list (list (list (list "abc" 1 (bytes 0) '()))
+                                (list (list "罕" 1 (bytes 99) '()))
+                                (list (list "罕" 1 (bytes 0) '())
+                                      (list "罕" 1 (bytes 0) '()))))])
+        (check-exn exn:fail?
+                   (lambda ()
+                     (file-segment-import pool dirs records entries #:short-postings bad)))))
     (lambda () (delete-directory/files dir))))
