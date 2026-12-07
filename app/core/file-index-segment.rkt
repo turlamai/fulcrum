@@ -9,7 +9,20 @@
          build-filename-segment/accessor segment-import-postings/accessor)
 
 (struct posting (count data checkpoints) #:transparent)
-(struct checkpoint (id offset) #:transparent)
+;; Packed checkpoints: two unsigned 32-bit LE values per entry.
+;; V1 storage already uses these widths. No per-checkpoint heap objects.
+(define checkpoint-width 8)
+(define (checkpoint-count points)
+  (quotient (bytes-length points) checkpoint-width))
+(define (checkpoint-id points i)
+  (define start (* i checkpoint-width))
+  (integer-bytes->integer points #f #f start (+ start 4)))
+(define (checkpoint-offset points i)
+  (define start (+ (* i checkpoint-width) 4))
+  (integer-bytes->integer points #f #f start (+ start 4)))
+(define (write-checkpoint! out id offset)
+  (write-bytes (integer->integer-bytes id 4 #f #f) out)
+  (write-bytes (integer->integer-bytes offset 4 #f #f) out))
 (define checkpoint-interval 128)
 (struct segment (count name-ref grams short-blocks) #:transparent)
 (define short-block-size 256)
@@ -61,7 +74,7 @@
           id]))]))
 
 (define (decode-postings data)
-  (define c (cursor data 0 0 #f #()))
+  (define c (cursor data 0 0 #f #""))
   (let loop ([out '()])
     (define id (cursor-next! c))
     (if id (loop (cons id out)) (reverse out))))
@@ -71,7 +84,7 @@
 ;; Checkpoints are emitted in the same pass, without decoding the buffer.
 (struct posting-builder (out count last-id points) #:mutable)
 (define (new-posting-builder)
-  (posting-builder (open-output-bytes) 0 0 '()))
+  (posting-builder (open-output-bytes) 0 0 (open-output-bytes)))
 (define (posting-builder-add! builder id)
   (define out (posting-builder-out builder))
   (define count (add1 (posting-builder-count builder)))
@@ -79,16 +92,15 @@
   (set-posting-builder-count! builder count)
   (set-posting-builder-last-id! builder id)
   (when (zero? (modulo count checkpoint-interval))
-    (set-posting-builder-points!
-     builder (cons (checkpoint id (file-position out))
-                   (posting-builder-points builder)))))
+    (write-checkpoint! (posting-builder-points builder) id (file-position out))))
 (define (finish-posting builder)
   (define out (posting-builder-out builder))
   (define data (bytes->immutable-bytes (get-output-bytes out #t)))
   (close-output-port out)
-  (posting (posting-builder-count builder) data
-           (vector->immutable-vector
-            (list->vector (reverse (posting-builder-points builder))))))
+  (define point-out (posting-builder-points builder))
+  (define points (bytes->immutable-bytes (get-output-bytes point-out #t)))
+  (close-output-port point-out)
+  (posting (posting-builder-count builder) data points))
 
 (define (posting-cursor p)
   (cursor (posting-data p) 0 0 #f (posting-checkpoints p)))
@@ -163,12 +175,11 @@
 ;; An exhausted cursor proves no later candidate can match.
 ;; Find the last checkpoint whose ID is <= target by binary search.
 (define (checkpoint-at-or-before points target)
-  (let loop ([lo 0] [hi (vector-length points)])
+  (let loop ([lo 0] [hi (checkpoint-count points)])
     (if (= lo hi)
-        (and (> lo 0) (vector-ref points (sub1 lo)))
-        (let* ([mid (quotient (+ lo hi) 2)]
-               [point (vector-ref points mid)])
-          (if (<= (checkpoint-id point) target)
+        (and (> lo 0) (sub1 lo))
+        (let ([mid (quotient (+ lo hi) 2)])
+          (if (<= (checkpoint-id points mid) target)
               (loop (add1 mid) hi)
               (loop lo mid))))))
 
@@ -176,9 +187,10 @@
   (define point
     (and (or (not (cursor-started? c)) (> target (cursor-id c)))
          (checkpoint-at-or-before (cursor-checkpoints c) target)))
-  (when (and point (> (checkpoint-offset point) (cursor-offset c)))
-    (set-cursor-id! c (checkpoint-id point))
-    (set-cursor-offset! c (checkpoint-offset point))
+  (define points (cursor-checkpoints c))
+  (when (and point (> (checkpoint-offset points point) (cursor-offset c)))
+    (set-cursor-id! c (checkpoint-id points point))
+    (set-cursor-offset! c (checkpoint-offset points point))
     (set-cursor-started?! c #t))
   (let loop ()
     (cond [(not (cursor-started? c))
@@ -235,8 +247,9 @@
   (for/list ([gram (in-list (sort (hash-keys (segment-grams index)) string<?))])
     (define p (hash-ref (segment-grams index) gram))
     (list gram (posting-count p) (posting-data p)
-          (for/list ([point (in-vector (posting-checkpoints p))])
-            (cons (checkpoint-id point) (checkpoint-offset point))))))
+          (let ([points (posting-checkpoints p)])
+            (for/list ([i (in-range (checkpoint-count points))])
+              (cons (checkpoint-id points i) (checkpoint-offset points i)))))))
 
 ;; Validate compressed ordinals and exact checkpoint positions without
 ;; constructing an expanded list or rebuilding the trigram dictionary.
@@ -266,9 +279,9 @@
                  (= (length points) (quotient count checkpoint-interval)))
       (invalid))
     (define frozen (bytes->immutable-bytes data))
-    (define c (cursor frozen 0 0 #f #()))
+    (define c (cursor frozen 0 0 #f #""))
     (define remaining points)
-    (define verified '())
+    (define verified (open-output-bytes))
     (for ([i (in-range 1 (add1 count))])
       (define id (cursor-next! c))
       (unless (and id (< id name-count)) (invalid))
@@ -276,11 +289,11 @@
         (define expected (cons id (cursor-offset c)))
         (unless (equal? (car remaining) expected) (invalid))
         (set! remaining (cdr remaining))
-        (set! verified (cons (checkpoint id (cursor-offset c)) verified))))
+        (write-checkpoint! verified id (cursor-offset c))))
     (unless (= (cursor-offset c) (bytes-length frozen)) (invalid))
+    (define packed (bytes->immutable-bytes (get-output-bytes verified #t)))
+    (close-output-port verified)
     (hash-set! table (string->immutable-string gram)
-               (posting count frozen
-                        (vector->immutable-vector
-                         (list->vector (reverse verified))))))
+               (posting count frozen packed)))
   (segment name-count name-ref (make-immutable-hash (hash->list table))
            (build-short-blocks name-count name-ref)))
