@@ -2,7 +2,7 @@
 (require rackunit "../app/core/file-index-manifest.rkt")
 (define d (make-bytes 20 42))
 (define e (segment-metadata 12 512 d))
-(test-case "deterministic manifest and generation-bound filenames"
+(test-case "roundtrip manifest and generation-bound filenames"
   (define m (make-index-manifest #t (list e (segment-metadata 3 1024 d))))
   (check-equal? (index-manifest-count m) 15)
   (check-true (index-manifest-windows? m))
@@ -19,7 +19,7 @@
 (test-case "empty generation"
   (define m (make-index-manifest #f '()))
   (check-equal? (index-manifest-count m) 0)
-  (check-equal? (bytes-length (manifest->bytes m)) 33)
+  (check-equal? (bytes-length (manifest->bytes m)) 49)
   (check-equal? (bytes->manifest (manifest->bytes m)) m))
 (test-case "manifest freezes caller-owned digest bytes"
   (define mutable-digest (make-bytes 20 1))
@@ -47,3 +47,10 @@
   (check-exn exn:fail? (lambda () (make-index-manifest #f
                       (list (segment-metadata (sub1 (expt 2 64)) 1 d) e))))
   (check-exn exn:fail? (lambda () (make-index-manifest 'windows (list e)))))
+
+(test-case "identical content never implicitly reuses an old WAL generation"
+  (define a (make-index-manifest #f (list e)))
+  (define b (make-index-manifest #f (list e)))
+  (check-not-equal? (manifest-wal-name a) (manifest-wal-name b))
+  (check-equal? (make-index-manifest #f (list e) #:nonce (index-manifest-nonce a)) a)
+  (check-exn exn:fail? (lambda () (make-index-manifest #f (list e) #:nonce #"short"))))
