@@ -5,7 +5,7 @@
 (require racket/list racket/string racket/vector)
 (provide build-filename-segment segment-infix-search segment-posting-bytes
          encode-postings decode-postings
-         segment-export-postings segment-import-postings
+         segment-export-postings segment-import-postings segment-export-short-postings
          build-filename-segment/accessor segment-import-postings/accessor)
 
 (struct posting (count data checkpoints) #:transparent)
@@ -244,8 +244,12 @@
 ;; Deterministic term order and immutable compressed bytes. Checkpoints
 ;; are represented as pairs of absolute ordinal and next byte offset.
 (define (segment-export-postings index)
-  (for/list ([gram (in-list (sort (hash-keys (segment-grams index)) string<?))])
-    (define p (hash-ref (segment-grams index) gram))
+  (export-dictionary (segment-grams index)))
+(define (segment-export-short-postings index)
+  (export-dictionary (segment-short-blocks index)))
+(define (export-dictionary dictionary)
+  (for/list ([gram (in-list (sort (hash-keys dictionary) string<?))])
+    (define p (hash-ref dictionary gram))
     (list gram (posting-count p) (posting-data p)
           (let ([points (posting-checkpoints p)])
             (for/list ([i (in-range (checkpoint-count points))])
@@ -261,7 +265,17 @@
   (segment-import-postings/accessor
    (vector-length folded) (lambda (id) (vector-ref folded id)) entries))
 
-(define (segment-import-postings/accessor name-count name-ref entries)
+(define (segment-import-postings/accessor name-count name-ref entries
+                                           #:short-postings [short #f])
+  (segment name-count name-ref
+           (import-dictionary name-count entries (lambda (n) (= n 3)))
+           (if short
+               (import-dictionary
+                (quotient (+ name-count (sub1 short-block-size)) short-block-size)
+                short (lambda (n) (<= 1 n 2)))
+               (build-short-blocks name-count name-ref))))
+
+(define (import-dictionary ordinal-count entries valid-width?)
   (define table (make-hash))
   (define (invalid)
     (raise-user-error 'segment-import-postings "invalid compressed posting or checkpoint"))
@@ -271,10 +285,10 @@
     (define count (cadr entry))
     (define data (caddr entry))
     (define points (cadddr entry))
-    (unless (and (string? gram) (= (string-length gram) 3)
+    (unless (and (string? gram) (valid-width? (string-length gram))
                  (not (hash-has-key? table gram))
                  (exact-positive-integer? count)
-                 (<= count name-count)
+                 (<= count ordinal-count)
                  (bytes? data) (list? points)
                  (= (length points) (quotient count checkpoint-interval)))
       (invalid))
@@ -284,7 +298,7 @@
     (define verified (open-output-bytes))
     (for ([i (in-range 1 (add1 count))])
       (define id (cursor-next! c))
-      (unless (and id (< id name-count)) (invalid))
+      (unless (and id (< id ordinal-count)) (invalid))
       (when (zero? (modulo i checkpoint-interval))
         (define expected (cons id (cursor-offset c)))
         (unless (equal? (car remaining) expected) (invalid))
@@ -295,5 +309,4 @@
     (close-output-port verified)
     (hash-set! table (string->immutable-string gram)
                (posting count frozen packed)))
-  (segment name-count name-ref (make-immutable-hash (hash->list table))
-           (build-short-blocks name-count name-ref)))
+  (make-immutable-hash (hash->list table)))
