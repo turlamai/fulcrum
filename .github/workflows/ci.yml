@@ -94,7 +94,13 @@ jobs:
         run: bash scripts/check-release-workflow.sh
         shell: bash
       - name: Compile backend
-        run: raco make app/core/*.rkt app/update.rkt app/backend.rkt
+        # Keep the launcher argv bounded on Windows (1024-character limit).
+        run: |
+          set -euo pipefail
+          for module in app/core/*.rkt; do
+            raco make "$module"
+          done
+          raco make app/update.rkt app/backend.rkt
         shell: bash
       - name: Gallery data is fresh
         run: racket scripts/gen-gallery.rkt --check

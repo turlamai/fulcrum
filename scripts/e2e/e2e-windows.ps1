@@ -267,13 +267,36 @@ try {
     })
     Save-AccessibilitySnapshot $window (Join-Path $output 'accessibility.json')
 
-    $query.SetFocus()
-    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-    [void](Wait-Until 'calculator action clipboard event' {
-        $text = Get-Clipboard -Raw -ErrorAction SilentlyContinue
-        if ($text -and $text.TrimEnd() -eq '144') { return $true }
-        return $false
+    # Assert the actual input and foreground window before sending Enter.
+    # A visible launcher is not necessarily the foreground keyboard target.
+    [void](Wait-Until 'calculator query restored' {
+        $field = Find-ById $window 'QueryBox'
+        if (-not $field) { return $false }
+        $value = [System.Windows.Automation.ValuePattern]$field.GetCurrentPattern(
+            [System.Windows.Automation.ValuePattern]::Pattern)
+        return ($value.Current.Value -eq '12*12')
     })
+    $query = Find-ById $window 'QueryBox'
+    $query.SetFocus()
+    $calculatorHwnd = [IntPtr]::new([int64]$window.Current.NativeWindowHandle)
+    try {
+        [void](Wait-Until 'calculator keyboard foreground' {
+            ([FulcrumNative]::GetForegroundWindow() -eq $calculatorHwnd) -and
+                $query.Current.HasKeyboardFocus
+        })
+        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        [void](Wait-Until 'calculator action clipboard event' {
+            $text = Get-Clipboard -Raw -ErrorAction SilentlyContinue
+            if ($text -and $text.TrimEnd() -eq '144') { return $true }
+            return $false
+        })
+    } catch {
+        Save-AccessibilitySnapshot $window (Join-Path $output 'calculator-action-failure-accessibility.json')
+        $foreground = [FulcrumNative]::GetForegroundWindow()
+        $visible = [FulcrumNative]::IsWindowVisible($calculatorHwnd)
+        $clipboardMatches = ((Get-Clipboard -Raw -ErrorAction SilentlyContinue) -eq '144')
+        throw "$($_.Exception.Message); foreground=$foreground launcher=$calculatorHwnd visible=$visible clipboardMatches=$clipboardMatches"
+    }
     # About must NOT depend on the hidden Alt+Space launcher XamlRoot.
     # WM_APP+7 is an acceptance-only trigger invoking the same ShowAbout()
     # method as the production tray menu. Test the actual packaged WinUI
