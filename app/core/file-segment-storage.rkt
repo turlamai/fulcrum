@@ -51,7 +51,7 @@
       (unless (<= points (quotient (- total (file-position in)) 8)) (invalid))
       (list gram count data
             (for/list ([j (in-range points)])
-              (cons (read-u32 in) (read-u32 in)))))
+              (cons (read-u32 in) (read-u32 in))))))
 (define (decode in total v2?)
   (define pool (read-block in total))
   (define dirs (read-block in total))
