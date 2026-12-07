@@ -1,5 +1,5 @@
 #lang racket/base
-(require racket/generator "file-index-path-table.rkt" "file-index-segment.rkt")
+(require "file-index-path-table.rkt" "file-index-segment.rkt")
 (provide build-file-segment file-segment-count file-segment-ref
          file-segment-search file-segment-search-ids
          file-segment-posting-bytes file-segment-string-bytes
@@ -11,10 +11,9 @@
 (define (build-file-segment paths #:windows? [windows? #f])
   (define table (build-path-table paths #:windows? windows?))
   (define names
-    (build-filename-segment
-     (in-generator
-      (for ([id (in-range (path-table-count table))])
-        (yield (path-table-name table id))))))
+    (build-filename-segment/accessor
+     (path-table-count table)
+     (lambda (id) (path-table-name table id))))
   (file-segment table names))
 (define (file-segment-count index)
   (path-table-count (file-segment-paths index)))
@@ -42,8 +41,7 @@
   (define table (path-table-import pool dirs records))
   (file-segment
    table
-   (segment-import-postings
-    (in-generator
-     (for ([id (in-range (path-table-count table))])
-       (yield (path-table-name table id))))
+   (segment-import-postings/accessor
+    (path-table-count table)
+    (lambda (id) (path-table-name table id))
     postings)))
