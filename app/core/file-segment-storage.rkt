@@ -1,7 +1,7 @@
 #lang racket/base
 ;; Version 1 experimental segment container. All integers are unsigned LE.
 ;; SHA-1 detects accidental corruption, not malicious modification.
-(require file/sha1 racket/file racket/path "file-segment.rkt")
+(require file/sha1 racket/file racket/path ffi/unsafe ffi/winapi "file-segment.rkt")
 (provide file-segment-save! file-segment-load)
 
 (define magic #"FULIDX01")
@@ -55,6 +55,31 @@
   (unless (= (file-position in) total) (invalid))
   (file-segment-import pool dirs records entries))
 
+;; Resolve the native API only on Windows. Keep the operation on the
+;; same volume and never fall back to deleting the destination.
+(define windows-move
+  (and (eq? (system-type 'os) 'windows)
+       (get-ffi-obj "MoveFileExW" (ffi-lib "kernel32")
+                    (_fun #:abi winapi #:save-errno 'windows
+                          _string/utf-16 _string/utf-16 _uint32 -> _int))))
+(define (replace-segment-file! temp target)
+  (if windows-move
+      (let retry ([remaining 8] [delay 0.025])
+        (define result
+          (windows-move (path->string temp) (path->string target) #x1))
+        (when (zero? result)
+          (define code (saved-errno))
+          (if (and (memv code '(5 32 33)) (positive? remaining)
+                   (file-exists? temp))
+              (begin (sleep delay)
+                     (retry (sub1 remaining) (min 0.4 (* 2 delay))))
+              (raise
+               (exn:fail:filesystem
+                (format "file-segment-save!: MoveFileExW failed (win32=~a): ~a -> ~a"
+                        code temp target)
+                (current-continuation-marks))))))
+      (rename-file-or-directory temp target #t)))
+
 ;; Same-directory temporary file, close before rename. This prevents a
 ;; partially written destination on ordinary process failure; no fsync
 ;; durability promise is made for power loss.
@@ -88,18 +113,7 @@
           (u32 out length)
           (write-bytes checksum out)
           (flush-output out)))
-      ;; Windows antivirus/indexers may briefly hold a newly closed file.
-      ;; Retry only filesystem failures, without deleting the old target.
-      (let retry ([remaining 8] [delay 0.025])
-        (with-handlers ([exn:fail:filesystem?
-                         (lambda (e)
-                           (if (and (eq? (system-type 'os) 'windows)
-                                    (positive? remaining)
-                                    (file-exists? temp))
-                               (begin (sleep delay)
-                                      (retry (sub1 remaining) (min 0.4 (* 2 delay))))
-                               (raise e)))])
-          (rename-file-or-directory temp target #t))))
+      (replace-segment-file! temp target))
     (lambda () (when (file-exists? temp) (delete-file temp))))
   (void))
 
