@@ -41,3 +41,18 @@
       (check-equal? (file-segment-count (file-segment-load target)) 0)
       (check-equal? (length (directory-list dir)) 1))
     (lambda () (delete-directory/files dir))))
+
+(test-case "replace different contents at Unicode destination"
+  (define dir (make-temporary-file "fulcrum-replace-~a" 'directory))
+  (dynamic-wind
+    void
+    (lambda ()
+      (define target (build-path dir "索引文件.bin"))
+      (file-segment-save! (build-file-segment '("/old.txt")) target)
+      (file-segment-save! (build-file-segment '("/new.txt" "/设计报告.txt")) target)
+      (define restored (file-segment-load target))
+      (check-equal? (file-segment-count restored) 2)
+      (check-equal? (file-segment-search restored "报告") '("/设计报告.txt"))
+      (check-equal? (file-segment-search restored "old") '())
+      (check-equal? (length (directory-list dir)) 1))
+    (lambda () (delete-directory/files dir))))
