@@ -1,18 +1,18 @@
 #lang racket/base
 ;; Immutable metadata for a generation of experimental file-index segments.
 ;; Names are derived, never accepted as arbitrary filesystem paths.
-(require racket/list file/sha1)
+(require racket/list file/sha1 racket/random)
 (provide make-index-manifest index-manifest?
          index-manifest-windows? index-manifest-segments
-         index-manifest-generation index-manifest-count
+         index-manifest-generation index-manifest-count index-manifest-nonce
          manifest->bytes bytes->manifest
          segment-metadata segment-metadata? segment-metadata-count
          segment-metadata-size segment-metadata-digest
          manifest-segment-name manifest-wal-name)
 
 (struct segment-metadata (count size digest) #:transparent)
-(struct index-manifest (windows? segments generation count) #:transparent)
-(define magic #"FULMAN01")
+(struct index-manifest (windows? segments generation count nonce) #:transparent)
+(define magic #"FULMAN02")
 (define max-segments 65536)
 (define max-u64 (sub1 (expt 2 64)))
 (define (invalid)
@@ -31,9 +31,10 @@
   (and (bytes? b) (= (bytes-length b) 20)))
 (define (hash-bytes b)
   (bytes->immutable-bytes (sha1-bytes (open-input-bytes b))))
-(define (encode windows? entries)
+(define (encode windows? entries nonce)
   (define out (open-output-bytes))
   (write-bytes magic out)
+  (write-bytes nonce out)
   (write-byte (if windows? 1 0) out)
   (put out (length entries) 4)
   (for ([entry (in-list entries)])
@@ -41,8 +42,9 @@
     (put out (segment-metadata-size entry) 8)
     (write-bytes (segment-metadata-digest entry) out))
   (get-output-bytes out))
-(define (make-index-manifest windows? entries)
-  (unless (and (boolean? windows?) (list? entries)
+(define (make-index-manifest windows? entries #:nonce [nonce (crypto-random-bytes 16)])
+  (unless (and (bytes? nonce) (= (bytes-length nonce) 16)
+               (boolean? windows?) (list? entries)
                (<= (length entries) max-segments))
     (invalid))
   (define frozen
@@ -59,24 +61,26 @@
                         (bytes->immutable-bytes (segment-metadata-digest e)))))
   (define count (for/sum ([e (in-list frozen)]) (segment-metadata-count e)))
   (unless (uint? count max-u64) (invalid))
-  (index-manifest windows? frozen (hash-bytes (encode windows? frozen)) count))
+  (define frozen-nonce (bytes->immutable-bytes nonce))
+  (index-manifest windows? frozen (hash-bytes (encode windows? frozen frozen-nonce)) count frozen-nonce))
 (define (manifest->bytes m)
-  (bytes-append (encode (index-manifest-windows? m) (index-manifest-segments m))
+  (bytes-append (encode (index-manifest-windows? m) (index-manifest-segments m) (index-manifest-nonce m))
                 (index-manifest-generation m)))
 (define (bytes->manifest b)
-  (unless (and (bytes? b) (<= 33 (bytes-length b) (+ 33 (* 36 max-segments))))
+  (unless (and (bytes? b) (<= 49 (bytes-length b) (+ 49 (* 36 max-segments))))
     (invalid))
   (define in (open-input-bytes b))
   (unless (bytes=? (take-exact in 8) magic) (invalid))
+  (define nonce (take-exact in 16))
   (define mode (read-byte in))
   (unless (memv mode '(0 1)) (invalid))
   (define n (get in 4))
-  (unless (and (<= n max-segments) (= (bytes-length b) (+ 33 (* 36 n))))
+  (unless (and (<= n max-segments) (= (bytes-length b) (+ 49 (* 36 n))))
     (invalid))
   (define entries
     (for/list ([i (in-range n)])
       (segment-metadata (get in 8) (get in 8) (take-exact in 20))))
-  (define m (make-index-manifest (= mode 1) entries))
+  (define m (make-index-manifest (= mode 1) entries #:nonce nonce))
   (unless (bytes=? (take-exact in 20) (index-manifest-generation m)) (invalid))
   m)
 (define (manifest-segment-name m ordinal)
