@@ -22,8 +22,9 @@
       (for ([q (in-list '("REPORT" "计报告" "common" "499-final" "文" "missing" ""))])
         (check-equal? (file-segment-search restored q)
                       (file-segment-search idx q)))
-      (file-segment-save! restored target)
-      (check-equal? (file->bytes target) original)
+      (with-check-info (['phase "replace restored index"])
+        (file-segment-save! restored target)
+        (check-equal? (file->bytes target) original))
       (define (reject bytes)
         (call-with-output-file target #:exists 'truncate
           (lambda (out) (write-bytes bytes out)))
@@ -37,8 +38,9 @@
       (define wrong-version (bytes-copy original))
       (bytes-set! wrong-version 7 50)
       (reject wrong-version)
-      (file-segment-save! (build-file-segment '()) target)
-      (check-equal? (file-segment-count (file-segment-load target)) 0)
+      (with-check-info (['phase "replace rejected corrupt index with empty index"])
+        (file-segment-save! (build-file-segment '()) target)
+        (check-equal? (file-segment-count (file-segment-load target)) 0))
       (check-equal? (length (directory-list dir)) 1))
     (lambda () (delete-directory/files dir))))
 
@@ -55,4 +57,20 @@
       (check-equal? (file-segment-search restored "报告") '("/设计报告.txt"))
       (check-equal? (file-segment-search restored "old") '())
       (check-equal? (length (directory-list dir)) 1))
+    (lambda () (delete-directory/files dir))))
+
+(test-case "failed validation closes the input handle before replacement"
+  (define dir (make-temporary-file "fulcrum-invalid-replace-~a" 'directory))
+  (dynamic-wind
+    void
+    (lambda ()
+      (define target (build-path dir "index.bin"))
+      (define good (build-file-segment '("/known.txt")))
+      (for ([bad (in-list (list #"FULIDX01" #"invalid!"))])
+        (call-with-output-file target #:exists 'truncate
+          (lambda (out) (write-bytes bad out)))
+        (check-exn exn:fail? (lambda () (file-segment-load target)))
+        (file-segment-save! good target)
+        (check-equal? (file-segment-search (file-segment-load target) "known")
+                      '("/known.txt"))))
     (lambda () (delete-directory/files dir))))
