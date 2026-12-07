@@ -85,8 +85,8 @@
         <section class="kit-hero" id="overview">
             <div class="kit-container">
                 <span class="kit-eyebrow" data-i18n="hero.eyebrow">键盘优先的启动器 · macOS · Windows · Linux</span>
-                <h1><span data-i18n="hero.h1a">一次按键，</span> <span class="kit-accent-word" data-i18n="hero.h1b">直达一切。</span></h1>
-                <p class="kit-lead" data-i18n="hero.lead">Fulcrum（支点）是 macOS、Windows 与 Linux 上的键盘优先启动器。按下全局热键，浮出命令面板：模糊搜索应用与文件、回溯剪贴板历史、展开片段、随手计算、发起网络搜索、运行插件——一切都在本机完成。</p>
+                <h1><span data-i18n="hero.h1a">少找一点，</span> <span class="kit-accent-word" data-i18n="hero.h1b">多做一点。</span></h1>
+                <p class="kit-lead" data-i18n="hero.lead">按下快捷键，打开应用、搜索文件、找回剪贴板内容，或直接计算。核心搜索在本机完成；网络搜索、AI、插件和同步可按需使用。</p>
                 <div class="kit-btn-row">
                     <div class="kit-dl">
                         <a class="kit-btn kit-btn--primary" data-kit-dl-primary href="https://github.com/turlamai/fulcrum/releases/latest">
@@ -103,10 +103,10 @@
                             <li class="kit-dl-note kit-hidden" data-kit-dl-note data-i18n="dl.note">当前平台请前往 Releases 页面选取对应安装包。</li>
                         </ul>
                     </div>
-                    <a class="kit-btn kit-btn--secondary" href="guide.html" data-i18n="hero.cta-docs">阅读文档</a>
+                    <a class="kit-btn kit-btn--secondary" href="guide.html" data-i18n="hero.cta-docs">看看如何使用</a>
                     <a class="kit-btn kit-btn--ghost" href="https://github.com/turlamai/fulcrum/releases"><span data-i18n="hero.all-releases">全部版本</span><span class="kit-btn-arrow">›</span></a>
                 </div>
-                <p class="kit-hero-meta"><span class="kit-badge" data-i18n="hero.availability">开发预览。启动器、剪贴板、插件与工作流以产品质量为先，不提供 Pro 购买或付费门禁。</span></p>
+                <p class="kit-hero-meta"><span class="kit-badge" data-i18n="hero.availability">macOS / Windows / Linux 开发预览 · 暂无付费门禁</span></p>
 
                 <div class="hero-visual">
                     <div class="launcher" role="img" aria-labelledby="hero-demo-caption">
@@ -160,17 +160,18 @@
 
         <!-- Workflow illustration -->
         <section class="kit-section kit-section--alt" id="visual-showcase" aria-label="Product workflow illustration">
-            <div class="vs-wrap">
+            <div class="kit-container kit-story product-story">
                 <div class="vs-intro">
-                    <span class="vs-label" data-i18n="wf.label">产品如何工作</span>
-                    <h2 data-i18n="wf.title">一个热键，把想法变成动作。</h2>
-                    <p class="vs-lead" data-i18n="wf.lead">一个全局热键唤出面板，输入即搜，回车执行——一条路径把想法变成动作，全程手不离键盘。</p>
+                    <span class="kit-kicker" data-i18n="wf.label">产品如何工作</span>
+                    <h2 class="kit-h2" data-i18n="wf.title">不用离开键盘，就能找到需要的东西。</h2>
+                    <p class="kit-lead" data-i18n="wf.lead">唤出启动器，输入关键词，选择结果。查找文件可输入 find 加文件名，索引范围取决于平台和设置。</p>
                 </div>
-                <div class="vs-frame">
+                <figure class="kit-showcase">
+                    <div class="kit-showcase-media">
                     <div class="vs-wide">
                         <div class="vs-pane">
                             <div class="vs-pane-title">HOTKEY</div>
-                            <div class="vs-pane-content"><strong>⌘ / Ctrl + Space</strong><br><span data-i18n="wf.hotkey-desc">呼出启动器</span></div>
+                            <div class="vs-pane-content"><strong data-i18n="wf.shortcut">设置中的快捷键</strong><br><span data-i18n="wf.hotkey-desc">呼出启动器</span></div>
                         </div>
                         <div class="vs-arrow" aria-hidden="true">→</div>
                         <div class="vs-pane">
@@ -183,8 +184,9 @@
                         <div class="vs-step"><span class="vs-glyph" aria-hidden="true">⌕</span><b data-i18n="wf.s2t">查找</b><small data-i18n="wf.s2b">筛选已有的本地结果</small></div>
                         <div class="vs-step"><span class="vs-glyph" aria-hidden="true">↵</span><b data-i18n="wf.s3t">执行</b><small data-i18n="wf.s3b">确定目标后启动或运行</small></div>
                     </div>
-                    <p class="vs-caption" data-i18n="wf.caption">概念工作流示意，非当前软件截图；以安装版本和用户手册为准。</p>
-                </div>
+                    </div>
+                    <figcaption data-i18n="wf.caption">概念工作流示意，非当前软件截图；以安装版本和用户手册为准。</figcaption>
+                </figure>
             </div>
         </section>
 
@@ -238,7 +240,7 @@
                     <div class="kit-card">
                         <span class="kit-card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
                         <h3 data-i18n="features.privacy-title">本地工具与可选在线集成，默认私有</h3>
-                        <p data-i18n="features.privacy-body">搜索索引、剪贴板历史与片段保存在本地。插件、AI 与文件夹同步可将选定数据发送至外部服务。核心功能无需注册账号。</p>
+                        <p data-i18n="features.privacy-body">搜索索引、剪贴板和片段保存在本地。网络搜索、插件、AI 和文件夹同步可能把选定数据发送至外部服务；核心功能无需账号。</p>
                     </div>
                 </div>
             </div>
@@ -287,7 +289,7 @@
             <div class="kit-container">
                 <span class="kit-kicker" data-i18n="nav.pricing">开始使用</span>
                 <h2 class="kit-h2" data-i18n="start.title">从一次有效使用开始。</h2>
-                <p class="kit-lead"><span class="kit-badge" data-i18n="hero.availability">开发预览。启动器、剪贴板、插件与工作流以产品质量为先，不提供 Pro 购买或付费门禁。</span> <span data-i18n="start.note">提供 macOS、Windows、Linux 桌面开发预览。权限与快捷键行为取决于系统及 Linux 图形会话。</span></p>
+                <p class="kit-lead"><span class="kit-badge" data-i18n="hero.availability">macOS / Windows / Linux 开发预览 · 暂无付费门禁</span> <span data-i18n="start.note">提供 macOS、Windows、Linux 桌面开发预览。权限与快捷键行为取决于系统及 Linux 图形会话。</span></p>
                 <div class="kit-steps" style="margin-top: 44px;">
                     <div class="kit-step">
                         <h3>01</h3>
@@ -353,7 +355,7 @@
             </div>
             <div class="kit-footer-bottom">
                 <span>© 2026 TurLamAI</span>
-                <span class="kit-mono">site-kit v1.0.3</span>
+                <span class="kit-mono">site-kit v1.1.1</span>
             </div>
         </div>
     </footer>
@@ -376,13 +378,13 @@
     "nav.platforms": "平台",
     "nav.pricing": "开始使用",
     "hero.all-releases": "全部版本",
-    "hero.availability": "开发预览。启动器、剪贴板、插件与工作流以产品质量为先，不提供 Pro 购买或付费门禁。",
-    "hero.cta-docs": "阅读文档",
+    "hero.availability": "macOS / Windows / Linux 开发预览 · 暂无付费门禁",
+    "hero.cta-docs": "看看如何使用",
     "hero.demo-caption": "界面示意（HTML 模型，并非实际软件截图）",
     "hero.eyebrow": "键盘优先的启动器 · macOS · Windows · Linux",
-    "hero.h1a": "一次按键，",
-    "hero.h1b": "直达一切。",
-    "hero.lead": "Fulcrum（支点）是 macOS、Windows 与 Linux 上的键盘优先启动器。按下全局热键，浮出命令面板：模糊搜索应用与文件、回溯剪贴板历史、展开片段、随手计算、发起网络搜索、运行插件——一切都在本机完成。",
+    "hero.h1a": "少找一点，",
+    "hero.h1b": "多做一点。",
+    "hero.lead": "按下快捷键，打开应用、搜索文件、找回剪贴板内容，或直接计算。核心搜索在本机完成；网络搜索、AI、插件和同步可按需使用。",
     "dl.generic": "获取 Fulcrum",
     "dl.linux": "Linux 版",
     "dl.mac": "macOS 版",
@@ -400,7 +402,7 @@
     "wf.caption": "概念工作流示意，非当前软件截图；以安装版本和用户手册为准。",
     "wf.hotkey-desc": "呼出启动器",
     "wf.label": "产品如何工作",
-    "wf.lead": "一个全局热键唤出面板，输入即搜，回车执行——一条路径把想法变成动作，全程手不离键盘。",
+    "wf.lead": "唤出启动器，输入关键词，选择结果。查找文件可输入 find 加文件名，索引范围取决于平台和设置。",
     "wf.s1b": "从当前桌面进入命令面板",
     "wf.s1t": "唤出",
     "wf.s2b": "筛选已有的本地结果",
@@ -409,7 +411,7 @@
     "wf.s3t": "执行",
     "wf.search-apps": "应用、文件、操作",
     "wf.search-run": "选择并执行",
-    "wf.title": "一个热键，把想法变成动作。",
+    "wf.title": "不用离开键盘，就能找到需要的东西。",
     "features.eyebrow": "为什么是 Fulcrum",
     "features.actions-body": "选中剪贴板行，⌘K（Windows / Linux 是 Ctrl+K）调出这一行的动作：复制、粘贴回前台、固定、删除。Esc 逐层退回，底部的快捷键提示实时跟着换。",
     "features.actions-title": "⌘K 次级操作",
@@ -423,7 +425,7 @@
     "features.memory-title": "剪贴板历史与片段",
     "features.plugins-body": "语言无关的插件协议：JSON over stdio。用什么语言写插件都行，Fulcrum 负责运行。",
     "features.plugins-title": "插件生态",
-    "features.privacy-body": "搜索索引、剪贴板历史与片段保存在本地。插件、AI 与文件夹同步可将选定数据发送至外部服务。核心功能无需注册账号。",
+    "features.privacy-body": "搜索索引、剪贴板和片段保存在本地。网络搜索、插件、AI 和文件夹同步可能把选定数据发送至外部服务；核心功能无需账号。",
     "features.privacy-title": "本地工具与可选在线集成，默认私有",
     "features.search-body": "应用、文件、网页与操作，同一个查询框全部接住——敲几个字母，候选随输入即时刷新，↵ 直接启动，不必再翻菜单和 Dock。",
     "features.search-title": "一框即一切",
@@ -457,7 +459,8 @@
     "footer.portal": "全部产品",
     "footer.product": "产品",
     "footer.tagline": "一次按键，直达一切。",
-    "nav.github": "GitHub"
+    "nav.github": "GitHub",
+    "wf.shortcut": "设置中的快捷键"
   },
   "en": {
     "nav.compare": "Design",
@@ -466,13 +469,13 @@
     "nav.platforms": "Platforms",
     "nav.pricing": "Get started",
     "hero.all-releases": "All releases",
-    "hero.availability": "Development preview. Launcher, clipboard, plugins and workflows are quality-first; no Pro checkout or paid feature gates.",
-    "hero.cta-docs": "Read the Docs",
+    "hero.availability": "macOS / Windows / Linux developer preview · No paid gates",
+    "hero.cta-docs": "See how it works",
     "hero.demo-caption": "UI illustration (HTML mockup, not an application screenshot)",
     "hero.eyebrow": "Keyboard-first launcher · macOS · Windows · Linux",
-    "hero.h1a": "One keystroke.",
-    "hero.h1b": "Everything within reach.",
-    "hero.lead": "Fulcrum is a keyboard-first launcher for macOS, Windows and Linux. Press one global hotkey and a floating command palette appears: fuzzy-search apps and files, revisit your clipboard history, expand snippets, calculate, fire web-search bangs and run plugins — all on-device.",
+    "hero.h1a": "Find it faster.",
+    "hero.h1b": "Get back to work.",
+    "hero.lead": "Press a shortcut to launch apps, find files, retrieve clipboard items or calculate. Core search runs locally; web search, AI, plugins and sync are optional.",
     "dl.generic": "Get Fulcrum",
     "dl.linux": "For Linux",
     "dl.mac": "For macOS",
@@ -490,7 +493,7 @@
     "wf.caption": "Conceptual workflow, not a current app screenshot. Refer to the installed version and user guide.",
     "wf.hotkey-desc": "Invoke the launcher",
     "wf.label": "The product in context",
-    "wf.lead": "One hotkey summons the palette, typing searches, Enter runs — one path from thought to action, hands never leaving the keyboard.",
+    "wf.lead": "Open the launcher, type a query and select a result. Use find followed by a filename for file search; index coverage depends on platform and settings.",
     "wf.s1b": "Open the command palette",
     "wf.s1t": "Invoke",
     "wf.s2b": "Filter local results",
@@ -499,7 +502,7 @@
     "wf.s3t": "Act",
     "wf.search-apps": "Apps, files, actions",
     "wf.search-run": "Select and run",
-    "wf.title": "One shortcut from thought to action.",
+    "wf.title": "Find what you need without leaving the keyboard.",
     "features.eyebrow": "Why Fulcrum",
     "features.actions-body": "Select a clipboard row and press ⌘K (Ctrl+K on Windows and Linux) for that row's actions: copy, paste to the frontmost app, pin, delete. Esc unwinds one layer at a time while the hint bar keeps up.",
     "features.actions-title": "Secondary actions on ⌘K",
@@ -513,7 +516,7 @@
     "features.memory-title": "Clipboard history & snippets",
     "features.plugins-body": "A language-agnostic plugin protocol: JSON over stdio. Write plugins in any language; Fulcrum runs them.",
     "features.plugins-title": "Plugin ecosystem",
-    "features.privacy-body": "Search indexes, clipboard history and snippets are stored locally. Plugins, AI and folder sync can send selected data to external services. The core needs no account.",
+    "features.privacy-body": "Search indexes, clipboard history and snippets are stored locally. Web search, plugins, AI and folder sync may send selected data to external services. Core features need no account.",
     "features.privacy-title": "Local tools with optional online integrations, private by default",
     "features.search-body": "Apps, files, the web and actions all land in the same query — type a few letters, candidates refresh as you type, ↵ launches. No digging through menus or docks.",
     "features.search-title": "One box for everything",
@@ -547,7 +550,8 @@
     "footer.portal": "All products",
     "footer.product": "Product",
     "footer.tagline": "One keystroke. Everything within reach.",
-    "nav.github": "GitHub"
+    "nav.github": "GitHub",
+    "wf.shortcut": "Your configured shortcut"
   }
 }</script>
 
