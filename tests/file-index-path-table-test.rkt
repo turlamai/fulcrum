@@ -41,3 +41,18 @@
   (check-exn exn:fail? (lambda () (path-table-ref table -1)))
   (check-exn exn:fail? (lambda () (path-table-name table 4)))
   (check-equal? (path-table-record-bytes (build-path-table '())) 0))
+
+(test-case "binary path sections round trip and reject corrupted references"
+  (define paths '("/a/中文.txt" "/a/b/c.txt" "relative"))
+  (define-values (pool dirs records) (path-table-export (build-path-table paths)))
+  (define restored (path-table-import pool dirs records))
+  (for ([path (in-list paths)] [id (in-naturals)])
+    (check-equal? (path-table-ref restored id) path))
+  (check-exn exn:fail? (lambda () (path-table-import pool dirs (subbytes records 1))))
+  (define cycle (bytes-copy dirs))
+  (bytes-set! cycle 0 1)
+  (check-exn exn:fail? (lambda () (path-table-import pool cycle records)))
+  (define invalid-span (bytes-copy records))
+  (bytes-set! invalid-span 7 255)
+  (check-exn exn:fail? (lambda () (path-table-import pool dirs invalid-span)))
+  (check-exn exn:fail? (lambda () (path-table-import (bytes 255) #() #""))))
