@@ -38,7 +38,7 @@
   (check-equal? (segment-catalog-search idx "x.txt") (list (first paths) (second paths) (fourth paths))))
 
 (test-case "restore catalog without rebuilding segments or losing ordinals"
-  (define original (build-segment-catalog '("/a/x.txt" "/b/x.txt" "/a/x.txt" "/c/y.txt")
+  (define original (build-segment-catalog '("/a/x.txt" "/b/x.txt" "/a/x.txt" "/c/y.log")
                                           #:batch-size 2))
   (define segments (segment-catalog-segments original))
   (define restored (restore-segment-catalog (in-list segments)))
