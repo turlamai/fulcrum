@@ -3,7 +3,7 @@
 ;; The caller chooses path syntax explicitly, independent of the host OS.
 (require racket/list racket/vector)
 (provide build-path-table path-table-count path-table-ref path-table-name
-         path-table-string-bytes path-table-directory-count path-table-record-bytes)
+         path-table-string-bytes path-table-directory-count path-table-record-bytes path-table-export path-table-import)
 
 ;; Directory nodes share parent prefixes. String references are byte offsets
 ;; and lengths in a single UTF-8 pool. No filesystem access or normalization.
@@ -93,3 +93,34 @@
                       (read-record (path-table-directories table) parent)])
           (loop ancestor (cons (span-text table component) parts)))
         (apply string-append parts))))
+
+;; Binary sections are immutable. Validate all references before exposing
+;; a restored table; directory parents must precede their children.
+(define (path-table-export table)
+  (values (path-table-pool table)
+          (path-table-directories table)
+          (path-table-records table)))
+
+(define (path-table-import pool directories records)
+  (unless (and (bytes? pool) (bytes? directories) (bytes? records)
+               (zero? (modulo (bytes-length directories) record-width))
+               (zero? (modulo (bytes-length records) record-width)))
+    (raise-user-error 'path-table-import "invalid path table sections"))
+  (define table
+    (path-table (bytes->immutable-bytes pool)
+                (bytes->immutable-bytes directories)
+                (bytes->immutable-bytes records)))
+  (define (validate data id parent-limit)
+    (define-values (parent ref) (read-record data id))
+    (unless (and (or (not parent) (< parent parent-limit))
+                 (<= (+ (span-offset ref) (span-length ref))
+                     (bytes-length (path-table-pool table))))
+      (raise-user-error 'path-table-import "invalid parent or string span"))
+    ;; Reject invalid UTF-8 and offsets into a multibyte sequence.
+    (span-text table ref)
+    (void))
+  (for ([id (in-range (path-table-directory-count table))])
+    (validate (path-table-directories table) id id))
+  (for ([id (in-range (path-table-count table))])
+    (validate (path-table-records table) id (path-table-directory-count table)))
+  table)
