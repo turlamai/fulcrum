@@ -6,6 +6,8 @@ independently per platform packaging run.
 
 ## [Unreleased]
 
+## [0.19.4] - 2026-12-10
+
 ### Added
 
 - **Settings v2, backend slice (#241).** One schema now drives the
@@ -46,6 +48,10 @@ independently per platform packaging run.
   confirmation, and configuration export / import (import shows the plan
   before applying). Start at login stays a host row directly above the hotkey.
   Windows sizes the window in DPI-independent units.
+
+### Internal
+
+- Experimental next-generation file index: packed paths and postings, V2 persistence, multi-segment catalogs, snapshots, WAL recovery, manifests, compaction and retired-generation collection. The production search path remains the existing SQLite catalog; the experimental engine is not enabled in this release.
 
 ### Fixed
 
