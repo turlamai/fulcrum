@@ -34,3 +34,15 @@
   (check-equal? (snapshot-search-ids s "two.txt") '(1 2))
   (check-equal? (snapshot-search-ids (snapshot-delete s 2) "two.txt") '(1))
   (check-equal? (snapshot-search s "") '()))
+
+(test-case "compaction input streams live paths and preserves duplicates"
+  (define base (make-index-snapshot (build-segment-catalog '("/a.txt" "/b.txt" "/a.txt") #:batch-size 2)))
+  (define changed (snapshot-add (snapshot-rename (snapshot-delete base 1) 0 "/renamed.txt") "/a.txt"))
+  (define final (snapshot-delete changed 3))
+  (check-equal? (for/list ([p (in-snapshot-live-paths base)]) p)
+                '("/a.txt" "/b.txt" "/a.txt"))
+  (check-equal? (for/list ([p (in-snapshot-live-paths changed)]) p)
+                '("/renamed.txt" "/a.txt" "/a.txt"))
+  (check-equal? (for/list ([p (in-snapshot-live-paths final)]) p)
+                '("/renamed.txt" "/a.txt"))
+  (check-equal? (for/list ([p (in-snapshot-live-paths (make-index-snapshot (build-segment-catalog '())))]) p) '()))
