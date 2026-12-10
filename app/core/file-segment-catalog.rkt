@@ -1,6 +1,7 @@
 #lang racket/base
 (require racket/list racket/vector "file-segment.rkt")
-(provide build-segment-catalog segment-catalog-count
+(provide build-segment-catalog restore-segment-catalog segment-catalog-segments
+         segment-catalog-count
          segment-catalog-segment-count segment-catalog-ref
          segment-catalog-search-ids segment-catalog-search)
 
@@ -33,6 +34,20 @@
     (when (= pending-count batch-size) (flush!)))
   (flush!)
   (catalog (vector->immutable-vector (list->vector (reverse parts))) total))
+
+;; Restore from already validated immutable segments, without decoding and
+;; rebuilding paths or postings. Empty segments have no global ordinal range.
+(define (restore-segment-catalog segments)
+  (define-values (parts total)
+    (for/fold ([parts '()] [total 0]) ([seg segments])
+      (define n (file-segment-count seg))
+      (unless (positive? n)
+        (raise-argument-error 'restore-segment-catalog "non-empty file segment" seg))
+      (values (cons (part total seg) parts) (+ total n))))
+  (catalog (vector->immutable-vector (list->vector (reverse parts))) total))
+
+(define (segment-catalog-segments idx)
+  (for/list ([p (in-vector (catalog-parts idx))]) (part-segment p)))
 
 (define (segment-catalog-count idx) (catalog-count idx))
 (define (segment-catalog-segment-count idx) (vector-length (catalog-parts idx)))

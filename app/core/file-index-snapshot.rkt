@@ -1,9 +1,10 @@
 #lang racket/base
 ;; Immutable in-memory overlay for snapshot-local catalog ordinals.
-(require racket/list racket/string "file-segment-catalog.rkt" "file-segment.rkt")
+(require racket/list racket/string racket/generator "file-segment-catalog.rkt" "file-segment.rkt")
 (provide make-index-snapshot snapshot-count snapshot-ref
          snapshot-add snapshot-delete snapshot-rename
-         snapshot-search-ids snapshot-search snapshot-next-ordinal)
+         snapshot-search-ids snapshot-search snapshot-next-ordinal
+         in-snapshot-live-paths)
 
 (struct snapshot (base changes next-id live windows?) #:transparent)
 
@@ -80,3 +81,12 @@
     (snapshot-ref s id)))
 
 (define (snapshot-next-ordinal s) (snapshot-next-id s))
+
+;; Stream the live view in ordinal order, without retaining a second list
+;; of paths. Compaction assigns fresh ordinals in the next generation;
+;; old snapshots remain valid but their IDs must not cross generations.
+(define (in-snapshot-live-paths s)
+  (in-generator
+    (for ([id (in-range (snapshot-next-ordinal s))])
+      (define path (snapshot-ref s id))
+      (when path (yield path)))))
