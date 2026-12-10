@@ -92,3 +92,32 @@
          (clipboard-record! store "new")
          (check-equal? (bitwise-and (file-or-directory-permissions path 'bits) #o777) #o600)
          (check-equal? (clipboard-count (make-clipboard-store path)) 2))))))
+
+(test-case "duplicate IDs are repaired without discarding distinct clipboard contents"
+  (with-history
+   (lambda (path)
+     (write-json-atomic!
+      path
+      (list (hasheq 'id "same" 'text "first" 'ts 10 'pinned #t)
+            (hasheq 'id "same" 'text "second" 'ts 20)
+            (hasheq 'id "same-recovered-1" 'text "reserved" 'ts 30)))
+     (let ([store (make-clipboard-store path)])
+       (check-equal? (clipboard-count store) 3)
+       (check-equal? (clipboard-item-text (clipboard-item-ref store "same")) "first")
+       (check-equal? (clipboard-item-text (clipboard-item-ref store "same-recovered-2")) "second")
+       (check-equal? (clipboard-item-text (clipboard-item-ref store "same-recovered-1")) "reserved")
+       (check-true (clipboard-remove! store "same-recovered-2"))
+       (check-equal? (clipboard-count (make-clipboard-store path)) 2)
+       (check-not-false (clipboard-item-ref store "same"))))))
+
+(test-case "metadata-only recovery is persisted on startup"
+  (with-history
+   (lambda (path)
+     (write-json-atomic!
+      path (list (hasheq 'id "legacy" 'text "plain" 'ts "invalid"
+                         'pinned "true" 'sensitive #t)))
+     (check-equal? (clipboard-count (make-clipboard-store path)) 1)
+     (let ([entry (car (read-json-file path '()))])
+       (check-equal? (hash-ref entry 'ts) 0)
+       (check-false (hash-ref entry 'pinned))
+       (check-false (hash-ref entry 'sensitive))))))
