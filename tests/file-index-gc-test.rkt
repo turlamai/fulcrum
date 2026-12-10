@@ -1,0 +1,96 @@
+#lang racket/base
+(require rackunit racket/file racket/list
+         "../app/core/file-index-store.rkt"
+         "../app/core/file-index-manifest.rkt"
+         "../app/core/file-index-manifest-storage.rkt"
+         "../app/core/file-index-snapshot.rkt"
+         "../app/core/file-index-wal.rkt"
+         "../app/core/file-index-gc.rkt")
+(define (with-directory proc)
+  (define dir (make-temporary-file "fulcrum-index-gc-~a" 'directory))
+  (dynamic-wind void (lambda () (proc dir))
+                (lambda () (delete-directory/files dir))))
+(define (generation-files m)
+  (cons (manifest-wal-name m)
+        (for/list ([e (in-list (index-manifest-segments m))] [i (in-naturals)])
+          (manifest-segment-name m i))))
+(define (write-file dir name data)
+  (call-with-output-file* (build-path dir name)
+    (lambda (out) (write-bytes data out))))
+(test-case "collect only retired generation and preserve current store"
+  (with-directory
+    (lambda (dir)
+      (define a (create-index-generation! dir '("/old.txt" "/keep.txt") #:batch-size 1))
+      (define old (open-index-store dir))
+      (index-store-apply! old (wal-change 'delete 0 #f))
+      (define old-view (index-store-current old))
+      (define fresh (index-store-compact! old #:batch-size 1))
+      (define b (index-store-manifest fresh))
+      (index-store-apply! fresh (wal-change 'add 1 "/new.txt"))
+      ;; Both owners are quiescent for maintenance.
+      (define current-files (cons "manifest.bin" (generation-files b)))
+      (define current-bytes
+        (for/list ([name (in-list current-files)])
+          (file->bytes (build-path dir name))))
+      (define retired (sort (generation-files a) string<?))
+      (define expected-bytes
+        (for/sum ([name (in-list retired)]) (file-size (build-path dir name))))
+      (write-file dir "notes.txt" #"unrelated")
+      (write-file dir "segment-invalid-0.bin" #"unknown")
+      (make-directory (build-path dir "index-stage-retain"))
+      (write-file (build-path dir "index-stage-retain") "unfinished" #"pending")
+      (check-equal? (index-gc-plan dir) retired)
+      (for ([name (in-list retired)])
+        (check-true (file-exists? (build-path dir name))))
+      (define result (index-gc-collect! dir))
+      (check-equal? (gc-result-removed result) retired)
+      (check-equal? (gc-result-bytes result) expected-bytes)
+      (for ([name (in-list retired)])
+        (check-false (file-exists? (build-path dir name))))
+      (for ([name (in-list current-files)] [data (in-list current-bytes)])
+        (check-equal? (file->bytes (build-path dir name)) data))
+      (check-equal? (file->bytes (build-path dir "notes.txt")) #"unrelated")
+      (check-equal? (file->bytes (build-path dir "segment-invalid-0.bin")) #"unknown")
+      (check-equal? (file->bytes (build-path dir "index-stage-retain" "unfinished")) #"pending")
+      (check-equal? (snapshot-search old-view "keep") '("/keep.txt"))
+      (check-equal? (snapshot-search (index-store-current (open-index-store dir)) "txt")
+                    '("/keep.txt" "/new.txt"))
+      (check-equal? (index-gc-plan dir) '())
+      (check-equal? (index-gc-collect! dir) (gc-result '() 0)))))
+(test-case "missing active WAL prevents any cleanup"
+  (with-directory
+    (lambda (dir)
+      (define a (create-index-generation! dir '("/old.txt")))
+      (define b (create-index-generation! dir '("/new.txt")))
+      (delete-file (build-path dir (manifest-wal-name b)))
+      (check-exn exn:fail? (lambda () (index-gc-plan dir)))
+      (check-exn exn:fail? (lambda () (index-gc-collect! dir)))
+      (for ([name (in-list (generation-files a))])
+        (check-true (file-exists? (build-path dir name)))))))
+(test-case "corrupt active segment prevents cleanup"
+  (with-directory
+    (lambda (dir)
+      (define a (create-index-generation! dir '("/old.txt")))
+      (define b (create-index-generation! dir '("/new.txt")))
+      (call-with-output-file* (build-path dir (manifest-segment-name b 0))
+        #:exists 'truncate (lambda (out) (write-bytes #"invalid" out)))
+      (check-exn exn:fail? (lambda () (index-gc-collect! dir)))
+      (for ([name (in-list (generation-files a))])
+        (check-true (file-exists? (build-path dir name)))))))
+(test-case "owned-name directory and POSIX symlink are never collected"
+  (with-directory
+    (lambda (dir)
+      (create-index-generation! dir '())
+      (define fake (make-string 40 #\a))
+      (define name (format "segment-~a-0.bin" fake))
+      (make-directory (build-path dir name))
+      (write-file dir "target.txt" #"safe")
+      (define link-name (format "wal-~a.bin" fake))
+      (unless (eq? (system-type 'os) 'windows)
+        (make-file-or-directory-link (build-path dir "target.txt") (build-path dir link-name)))
+      (check-equal? (index-gc-plan dir) '())
+      (check-equal? (index-gc-collect! dir) (gc-result '() 0))
+      (check-true (directory-exists? (build-path dir name)))
+      (unless (eq? (system-type 'os) 'windows)
+        (check-true (link-exists? (build-path dir link-name))))
+      (check-equal? (file->bytes (build-path dir "target.txt")) #"safe"))))
