@@ -29,7 +29,8 @@
          file-index-reconcile-directory!
          file-index-finish-scan!
          file-index-remove-paths!
-         file-index-rename!)
+         file-index-rename!
+         call-with-file-index-paths)
 
 ;; Distinguish a successful empty lookup from an inaccessible/failed cache.
 ;; Consumers can still use file-index-search for the historical list API.
@@ -216,6 +217,22 @@
              (lambda () (disconnect connection))))))
   ;; An empty list is a successful result in Racket, not a cache failure.
   (if warm-result warm-result (call-with-index path #f proc)))
+
+;; Experimental export for a derived immutable index. Never initialize,
+;; migrate, repair or delete the authoritative SQLite cache here. Consume
+;; the sequence inside the callback; the connection closes even on error.
+;; A single SELECT cursor observes one SQLite read snapshot. The callback
+;; must not retain the sequence or use it from another thread.
+(define (call-with-file-index-paths path consume)
+  (define connection (sqlite3-connect #:database path #:mode 'read-only))
+  (dynamic-wind
+    void
+    (lambda ()
+      (query-exec connection "PRAGMA busy_timeout = 1000")
+      (unless (= (query-value connection "PRAGMA user_version") schema-version)
+        (raise-user-error 'call-with-file-index-paths "unsupported catalog schema"))
+      (consume (in-query connection "SELECT path FROM files ORDER BY path")))
+    (lambda () (disconnect connection))))
 
 (define (valid-hit? hit)
   (and (pair? hit) (string? (car hit)) (string? (cdr hit))))
