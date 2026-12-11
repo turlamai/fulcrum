@@ -3,8 +3,7 @@
 Fulcrum's platform executable signing is independent of its **Ed25519-signed
 update channel**. This policy does not authorize publishing a release. Tag
 builds still require successful CI and Product Acceptance on the tagged
-commit, and stable promotion requires
-`FULCRUM_STABLE_RELEASE_APPROVED=true`.
+commit, and stable promotion requires the verified exact merged release PR authorization (see release-runbook.md).
 
 macOS production signing is credential-driven (family contract,
 turlamai/taskly#122 template): when the five account-level secrets
@@ -45,5 +44,5 @@ workflow. **Windows signing is not a prerequisite for Apple signing.**
 
 A draft release receives an explicit trust-status notice before promotion
 whenever either desktop platform is in no-certificate mode. The existing
-quality and manual stable-approval gates remain. This change does not
+quality and exact release-PR authorization gates remain. This change does not
 publish, tag or promote any release.
