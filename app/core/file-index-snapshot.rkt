@@ -4,7 +4,7 @@
 (provide make-index-snapshot snapshot-count snapshot-ref
          snapshot-add snapshot-delete snapshot-rename
          snapshot-search-ids snapshot-search snapshot-next-ordinal
-         in-snapshot-live-paths)
+         snapshot-overlay-count in-snapshot-live-paths)
 
 (struct snapshot (base changes next-id live windows?) #:transparent)
 
@@ -12,6 +12,7 @@
   (snapshot base (hash) (segment-catalog-count base)
             (segment-catalog-count base) windows?))
 (define (snapshot-count s) (snapshot-live s))
+(define (snapshot-overlay-count s) (hash-count (snapshot-changes s)))
 (define (snapshot-ref s id)
   (unless (and (exact-nonnegative-integer? id) (< id (snapshot-next-id s)))
     (raise-argument-error 'snapshot-ref "valid snapshot ordinal" id))
