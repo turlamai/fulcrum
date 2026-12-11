@@ -10,7 +10,7 @@
          "file-index-snapshot.rkt" "file-index-journal.rkt")
 (provide create-index-generation! open-index-store index-store? index-store-manifest
          index-store-current index-store-apply! index-store-recover!
-         index-store-compact!)
+         index-store-compact! index-store-compaction-needed?)
 (struct index-store (manifest journal directory lock retired?) #:mutable)
 
 (define (open-index-store directory)
@@ -61,6 +61,29 @@
     (lambda ()
       (assert-current-generation! store 'index-store-recover!)
       (journal-recover! (index-store-journal store)))))
+
+;; A cheap maintenance hint, not a scheduler. The exclusive owner chooses
+;; an idle maintenance window and calls compact! explicitly. Bound both
+;; replay size and linear overlay search; use a minimum tombstone count
+;; to avoid rebuilding tiny indexes repeatedly.
+(define (index-store-compaction-needed? store
+                                       #:wal-bytes [wal-bytes (* 16 1024 1024)]
+                                       #:overlay-count [overlay-count 4096]
+                                       #:min-dead [min-dead 1024])
+  (for ([limit (in-list (list wal-bytes overlay-count min-dead))])
+    (unless (exact-positive-integer? limit)
+      (raise-argument-error 'index-store-compaction-needed? "exact-positive-integer?" limit)))
+  (with-active-store store 'index-store-compaction-needed?
+    (lambda ()
+      (assert-current-generation! store 'index-store-compaction-needed?)
+      (define snapshot (journal-current (index-store-journal store)))
+      (define total (snapshot-next-ordinal snapshot))
+      (define dead (- total (snapshot-count snapshot)))
+      (define wal (build-path (index-store-directory store)
+                              (manifest-wal-name (index-store-manifest store))))
+      (or (>= (file-size wal) (+ 28 wal-bytes))
+          (>= (snapshot-overlay-count snapshot) overlay-count)
+          (and (>= dead min-dead) (>= (* 4 dead) total))))))
 
 ;; Offline compaction for one exclusive owner. Return a fresh store with
 ;; new snapshot-local ordinals. Retire the old handle BEFORE publication,
