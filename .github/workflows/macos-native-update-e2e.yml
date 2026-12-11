@@ -57,8 +57,10 @@ jobs:
           set -euo pipefail
           # Keep the package metadata and backend version aligned for the old
           # app: stamp whatever version the branch carries back to 0.13.3.
-          current_version="$(tr -d '\r\n' < VERSION)"
-          sed -i '' "s/$current_version/0.13.3/g" VERSION rivet.rktd
+          # Match only the version setting; never rewrite OS minimum versions.
+          printf '0.13.3\n' > VERSION
+          sed -i '' 's/(version \. "[^"]*")/(version . "0.13.3")/' rivet.rktd
+          grep -Fq '(version . "0.13.3")' rivet.rktd
           grep -q "0.13.3" VERSION
           raco rivet doctor
           raco rivet build
