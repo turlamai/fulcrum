@@ -137,3 +137,26 @@
       (check-exn exn:fail? (lambda () (index-store-apply! old (wal-change 'add 1 "/stale.txt"))))
       (check-equal? (file->bytes wal) before)
       (check-equal? (snapshot-search (index-store-current (open-index-store dir)) "new") '("/new.txt")))))
+
+(test-case "maintenance hint bounds WAL and overlay growth without mutating store"
+  (with-directory
+    (lambda (dir)
+      (create-index-generation! dir '("/a.txt" "/b.txt" "/c.txt" "/d.txt"))
+      (define store (open-index-store dir))
+      (define (needed? #:wal [wal 1000000] #:overlay [overlay 100] #:dead [dead 100])
+        (index-store-compaction-needed? store #:wal-bytes wal
+                                      #:overlay-count overlay #:min-dead dead))
+      (check-false (needed? #:wal 1 #:overlay 1 #:dead 1))
+      (index-store-apply! store (wal-change 'rename 0 "/renamed.txt"))
+      (check-true (needed? #:wal 1))
+      (check-true (needed? #:overlay 1))
+      (check-false (needed?))
+      (index-store-apply! store (wal-change 'delete 1 #f))
+      (check-true (needed? #:dead 1))
+      (check-false (needed? #:dead 2))
+      (check-equal? (snapshot-search (index-store-current store) "renamed") '("/renamed.txt"))
+      (check-exn exn:fail:contract? (lambda () (needed? #:wal 0)))
+      (define fresh (index-store-compact! store))
+      (check-false (index-store-compaction-needed? fresh #:wal-bytes 1
+                                                 #:overlay-count 1 #:min-dead 1))
+      (check-exn exn:fail? (lambda () (needed?))))))
