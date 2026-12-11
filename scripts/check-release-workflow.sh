@@ -12,6 +12,7 @@ require() {
 }
 bash "$ROOT/scripts/check-release-signing-modes.sh" --self-test
 bash "$ROOT/scripts/test-version-release-preflight.sh"
+bash "$ROOT/scripts/test-release-authorization.sh"
 grep -Fq 'run: bash scripts/version-release-preflight.sh' "$ROOT/.github/workflows/version-release.yml" || {
   echo 'release-safety: VERSION tag gate must use independent-mode preflight' >&2
   exit 1
@@ -53,7 +54,10 @@ require 'RIVET_LINUX_SIGN_PRIVATE_KEY'
 require '.tar.gz.sig'
 require 'RIVET_UPDATE_PRIVATE_KEY_PEM'
 require 'RIVET_UPDATE_KEY_ID'
-require 'FULCRUM_STABLE_RELEASE_APPROVED'
+require 'bash scripts/check-release-authorization.sh VERSION'
+if grep -Fq 'FULCRUM_STABLE_RELEASE_APPROVED' "$release"; then
+  echo 'release-safety: obsolete static approval gate' >&2; exit 1
+fi
 require 'Disclose platform-specific trust before publishing'
 require 'macOS ad-hoc signed, NOT notarized'
 require 'Windows MSI/ZIP unsigned'

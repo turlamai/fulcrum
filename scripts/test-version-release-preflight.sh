@@ -3,7 +3,6 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 preflight="$ROOT/scripts/version-release-preflight.sh"
-export RELEASE_APPROVED=true
 # Mandatory family Apple production credentials (tag releases fail closed
 # without them, so the "unsigned default" only covers Windows now).
 export DEVELOPER_ID_P12_B64=fake-p12 DEVELOPER_ID_P12_PASSWORD=fake-pass
@@ -19,7 +18,6 @@ for win in unsigned authenticode; do
 done
 WINDOWS_SIGNING_MODE='' WINDOWS_TIMESTAMP_URL='' \
   WINDOWS_CERTIFICATE_PFX='' WINDOWS_CERTIFICATE_PASSWORD='' pass default-windows-unsigned
-RELEASE_APPROVED=false fail missing-approval
 WINDOWS_SIGNING_MODE=invalid fail invalid-windows
 RIVET_UPDATE_KEY_ID=wrong fail wrong-key-id
 RIVET_UPDATE_PRIVATE_KEY='' fail missing-feed-key

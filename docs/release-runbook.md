@@ -105,8 +105,7 @@ x64, Windows x64, Linux x64):
 
 ### Independent platform trust policies
 
-The stable release must have `FULCRUM_STABLE_RELEASE_APPROVED=true` before
-an immutable tag is created **and** before its draft is promoted.
+Stable release authorization is the exact reviewed and merged `release/v<VERSION>` PR (or a `release/v<VERSION>-recovery` PR for an unpublished version), verified before creating the tag and again before draft promotion.
 Platform signing policies are independent:
 
 | Platform | Credential-driven state | Opt-in mode |
@@ -175,13 +174,7 @@ conditional on its opt-in mode:
   `RIVET_UPDATE_KEY_ID=fulcrum-2026-10`. The ID and its public key must
   match the trust root embedded in shipped clients.
 
-Before merging any `VERSION` bump, set the repository variable
-`FULCRUM_STABLE_RELEASE_APPROVED=true` **only when you intend to ship**.
-`version-release.yml` checks this authorization and the presence of all
-credentials **before creating the immutable tag**. Set it back to `false`
-after publishing. Manually pushed stable tags are also blocked at the draft
-promotion step unless this variable is `true`. Without approval, the
-version-bump workflow fails and does not create a tag.
+Merge the reviewed release PR after its acceptance gates pass. The main gate checks exact PR merge identity, actual version change, signing credentials and exact main CI/acceptance before minting a tag. For an unpublished version whose bump already merged, a reviewed recovery PR adds or updates `.github/release-recovery` to that version, preserving VERSION. A repeated marker, ordinary PR or mismatched merge commit fails closed. Do not move an existing tag; if dispatch alone fails, inspect the original tag and runs before retrying.
 
 Private keys are materialized only in ephemeral runner directories and
 never committed. Credentials **required by the selected platform mode**
