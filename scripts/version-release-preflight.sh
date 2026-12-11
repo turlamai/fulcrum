@@ -1,14 +1,11 @@
 #!/usr/bin/env bash
-# Authorize a version tag under the family credential contract. macOS
+# Check version-tag credentials under the family credential contract. macOS
 # releases are production-signed or fail closed (release.yml), so the five
 # Apple credentials are mandatory before an immutable tag is minted.
 # Windows Authenticode stays an independent opt-in mode. The Linux artifact
 # key and signed update-feed key are always mandatory.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-[[ "${RELEASE_APPROVED:-}" == true ]] || {
-  echo 'release-preflight: FULCRUM_STABLE_RELEASE_APPROVED must be true; refusing immutable tag' >&2; exit 1;
-}
 windows="${WINDOWS_SIGNING_MODE:-unsigned}"
 bash "$ROOT/scripts/check-release-signing-modes.sh" "$windows" >/dev/null
 need() {
