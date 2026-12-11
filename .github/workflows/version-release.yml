@@ -6,11 +6,12 @@ name: Gate VERSION bump and dispatch tagged release
 on:
   push:
     branches: [main]
-    paths: [VERSION]
+    paths: [VERSION, .github/release-recovery]
 
 permissions:
   contents: write
   actions: write
+  pull-requests: read
 
 concurrency:
   group: version-release-main
@@ -25,13 +26,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      # Creating a VERSION bump otherwise creates an immutable tag and
+      # The verified release PR authorizes an immutable tag and
       # dispatches publishing automatically. Fail BEFORE minting the tag
-      # unless the publisher explicitly approves and provisions credentials.
-      - name: Preflight stable release approval and required signing credentials
+      # unless the publisher provisions required signing credentials.
+      - name: Verify exact merged release PR authorization
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: bash scripts/check-release-authorization.sh VERSION
+      - name: Preflight required signing credentials
         shell: bash
         env:
-          RELEASE_APPROVED: ${{ vars.FULCRUM_STABLE_RELEASE_APPROVED }}
           WINDOWS_SIGNING_MODE: ${{ vars.FULCRUM_WINDOWS_SIGNING_MODE }}
           # Family credential contract (turlamai/taskly#122 template): macOS
           # releases are production-signed or fail closed, so the five Apple
@@ -89,6 +95,8 @@ jobs:
           tag="v$version"
           bash scripts/check-release-version.sh "$tag"
           grep -Fq "## [$version]" CHANGELOG.md || { echo "::error::Missing changelog section"; exit 1; }
+          git fetch origin main --tags
+          [[ "$(git rev-parse origin/main)" == "$GITHUB_SHA" ]] || { echo "::error::Main advanced; refusing stale release"; exit 1; }
           if git show-ref --verify --quiet "refs/tags/$tag" ||
               gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
             echo "::error::Tag $tag already exists; refusing to republish"
