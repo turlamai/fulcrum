@@ -12,9 +12,10 @@ fi
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Invalid stable version"; exit 1; }
 # The API returns associated PRs, including squash merges. Require the
 # exact merge commit, same repo, main base and matching release branch.
-# Recovery of an unpublished version requires a distinct reviewed PR and a new marker.
 pr="$(gh api --paginate "repos/$GH_REPO/commits/$GITHUB_SHA/pulls?per_page=100" --jq '.[] | select(.merged_at != null) | [.number,.merge_commit_sha,.base.ref,.head.ref,.head.repo.full_name] | @tsv' | awk -F '\t' -v sha="$GITHUB_SHA" -v repo="$GH_REPO" -v branch="release/v$version" '$2==sha && $3=="main" && ($4==branch || $4==branch "-recovery") && $5==repo {print $1 "\t" $4}')"
-[[ "$pr" != *
+[[ "$pr" != *$'\n'* ]] || { echo "::error::Ambiguous release PR"; exit 1; }
+IFS=$'\t' read -r pr head <<< "$pr"
+[[ "$pr" =~ ^[0-9]+$ ]] || { echo "::error::No unique merged release PR for exact commit/version"; exit 1; }
 # Confirm version source was part of the reviewed change, not a normal push.
 files="$(gh api --paginate "repos/$GH_REPO/pulls/$pr/files?per_page=100" --jq '.[].filename')"
 # Ensure the version itself changed, not just another manifest setting.
@@ -34,32 +35,4 @@ else
   grep -Fx "$source_file" <<< "$files" >/dev/null
   [[ -n "$previous" && "$previous" != "$version" ]] || { echo "::error::Version did not change"; exit 1; }
 fi
-echo "Authorized release PR #$pr for v$version at $GITHUB_SHA"
-\n'* ]] || { echo "::error::Ambiguous release PR"; exit 1; }
-IFS=
-# Confirm version source was part of the reviewed change, not a normal push.
-gh api --paginate "repos/$GH_REPO/pulls/$pr/files?per_page=100" --jq '.[].filename' | grep -Fx "$source_file" >/dev/null
-# Ensure the version itself changed, not just another manifest setting.
-parent="$(git rev-parse "$GITHUB_SHA^1")"
-previous="$(git show "$parent:$source_file")"
-if [[ "$source_file" == rivet.rktd ]]; then
-  previous="$(printf '%s\n' "$previous" | sed -nE 's/^[[:space:]]*\(version \. "([0-9]+\.[0-9]+\.[0-9]+)"\).*/\1/p')"
-else
-  previous="$(printf '%s' "$previous" | tr -d '[:space:]')"
-fi
-[[ -n "$previous" && "$previous" != "$version" ]] || { echo "::error::Version did not change"; exit 1; }
-echo "Authorized release PR #$pr for v$version at $GITHUB_SHA"
-\t' read -r pr head <<< "$pr"
-[[ "$pr" =~ ^[0-9]+$ ]] || { echo "::error::No unique merged release PR for exact commit/version"; exit 1; }
-# Confirm version source was part of the reviewed change, not a normal push.
-gh api --paginate "repos/$GH_REPO/pulls/$pr/files?per_page=100" --jq '.[].filename' | grep -Fx "$source_file" >/dev/null
-# Ensure the version itself changed, not just another manifest setting.
-parent="$(git rev-parse "$GITHUB_SHA^1")"
-previous="$(git show "$parent:$source_file")"
-if [[ "$source_file" == rivet.rktd ]]; then
-  previous="$(printf '%s\n' "$previous" | sed -nE 's/^[[:space:]]*\(version \. "([0-9]+\.[0-9]+\.[0-9]+)"\).*/\1/p')"
-else
-  previous="$(printf '%s' "$previous" | tr -d '[:space:]')"
-fi
-[[ -n "$previous" && "$previous" != "$version" ]] || { echo "::error::Version did not change"; exit 1; }
 echo "Authorized release PR #$pr for v$version at $GITHUB_SHA"
