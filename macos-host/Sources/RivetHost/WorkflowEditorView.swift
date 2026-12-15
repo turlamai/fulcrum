@@ -11,6 +11,7 @@ final class WorkflowEditorModel: ObservableObject {
     @Published var trace: [ResultRow] = []
     @Published var nameDraft = ""
     @Published var stepDraft = ""
+    @Published var editingIndex: Int?
     @Published var inputDraft = ""
     @Published var notice = I18nService.shared.t("settings.wf.notice.init")
     @Published var busy = false
@@ -74,6 +75,7 @@ final class WorkflowEditorModel: ObservableObject {
 
     func select(_ name: String) {
         selected = name
+        cancelEditing()
         stepPage = 1
         tracePage = 1
         Task { await refreshDetail() }
@@ -150,6 +152,49 @@ final class WorkflowEditorModel: ObservableObject {
         }
     }
 
+    func beginEditing(step: ResultRow) {
+        guard !busy, let index = Int(step.title.split(separator: " ").last ?? ""), index > 0 else { return }
+        editingIndex = index
+        stepDraft = step.subtitle
+    }
+
+    func cancelEditing() {
+        editingIndex = nil
+        stepDraft = ""
+    }
+
+    func saveStep() async {
+        guard let index = editingIndex else { await append(); return }
+        guard let name = selected, !busy else { return }
+        let replacement = stepDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !replacement.isEmpty else { return }
+        guard await action("workflow.edit", name + separator + "\(index) " + replacement) != nil,
+              selected == name, editingIndex == index else { return }
+        stepPage = max(1, (index + 4) / 5)
+        await refreshDetail()
+        guard selected == name, editingIndex == index else { return }
+        if steps.first(where: { $0.title.hasSuffix("Step \(index)") })?.subtitle == replacement {
+            cancelEditing()
+            notice = I18nService.shared.t("settings.wf.done")
+        } else {
+            notice = I18nService.shared.t("settings.wf.notice.step-unconfirmed")
+        }
+    }
+
+    func move(step: ResultRow, by offset: Int) async {
+        guard !busy, let name = selected,
+              let index = Int(step.title.split(separator: " ").last ?? ""), index > 0 else { return }
+        let target = index + offset
+        guard let count = await totalSteps(for: name), selected == name,
+              target >= 1, target <= count else { return }
+        guard await action("workflow.move", name + separator + "\(index) \(target)") != nil,
+              selected == name else { return }
+        cancelEditing()
+        stepPage = max(1, (target + 4) / 5)
+        await refreshDetail()
+        notice = I18nService.shared.t("settings.wf.done")
+    }
+
     func remove(step: ResultRow) async {
         guard let name = selected else { return }
         let label = step.title.split(separator: " ").last.map(String.init) ?? ""
@@ -178,6 +223,7 @@ final class WorkflowEditorModel: ObservableObject {
             return
         }
         selected = nil
+        cancelEditing()
         steps = []
         trace = []
         page = 1
@@ -285,9 +331,27 @@ struct WorkflowEditorView: View {
                                         .textSelection(.enabled)
                                 }
                                 Spacer()
+                                Button(t("settings.list.edit")) { model.beginEditing(step: row) }
+                                    .accessibilityIdentifier("workflow-edit-step-\(row.title.split(separator: " ").last ?? "")")
+                                    .disabled(model.busy)
+                                Button { Task { await model.move(step: row, by: -1) } } label: {
+                                    Image(systemName: "arrow.up")
+                                }
+                                .accessibilityLabel(t("settings.wf.prev"))
+                                .accessibilityIdentifier("workflow-move-up-\(row.title.split(separator: " ").last ?? "")")
+                                .disabled(model.busy || model.editingIndex != nil)
+                                Button { Task { await model.move(step: row, by: 1) } } label: {
+                                    Image(systemName: "arrow.down")
+                                }
+                                .accessibilityLabel(t("settings.wf.next"))
+                                .accessibilityIdentifier("workflow-move-down-\(row.title.split(separator: " ").last ?? "")")
+                                .disabled(model.busy || model.editingIndex != nil)
                                 Button(t("settings.wf.remove")) { Task { await model.remove(step: row) } }
+                                    .disabled(model.busy || model.editingIndex != nil)
                                     .accessibilityIdentifier("workflow-remove-step")
                             }
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("workflow-step-row-\(row.title.split(separator: " ").last ?? "")")
                         }
                         HStack {
                             Button(t("settings.wf.prev")) { model.previousSteps() }
@@ -300,9 +364,16 @@ struct WorkflowEditorView: View {
                             TextField(t("settings.wf.step-placeholder"),
                                       text: $model.stepDraft)
                                 .accessibilityIdentifier("workflow-step-expression")
-                            Button(t("settings.wf.add-step")) { Task { await model.append() } }
+                            Button(t(model.editingIndex == nil ? "settings.wf.add-step" : "settings.save")) {
+                                Task { await model.saveStep() }
+                            }
                                 .disabled(model.busy || model.stepDraft.isEmpty)
                                 .accessibilityIdentifier("workflow-add-step")
+                            if model.editingIndex != nil {
+                                Button(t("settings.cancel")) { model.cancelEditing() }
+                                    .disabled(model.busy)
+                                    .accessibilityIdentifier("workflow-cancel-edit")
+                            }
                         }
                         Divider()
                         Text(t("settings.wf.input")).font(.headline)

@@ -485,6 +485,36 @@ try {
         }
         return $false
     })
+    # Edit and reorder through native controls, then verify persisted rows.
+    $editStep = Wait-Until 'workflow edit control' {
+        Find-ById $settingsWindow 'workflow-edit-step-1'
+    }
+    ([System.Windows.Automation.InvokePattern]$editStep.GetCurrentPattern(
+        [System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
+    ([System.Windows.Automation.ValuePattern]$workflowStepBox.GetCurrentPattern(
+        [System.Windows.Automation.ValuePattern]::Pattern)).SetValue('upper')
+    ([System.Windows.Automation.InvokePattern]$workflowAdd.GetCurrentPattern(
+        [System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
+    [void](Wait-Until 'edited workflow step persisted' {
+        Find-ByNameFragment $settingsWindow "$workflowName · Step 1: upper"
+    })
+    ([System.Windows.Automation.ValuePattern]$workflowStepBox.GetCurrentPattern(
+        [System.Windows.Automation.ValuePattern]::Pattern)).SetValue('trim')
+    ([System.Windows.Automation.InvokePattern]$workflowAdd.GetCurrentPattern(
+        [System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
+    [void](Wait-Until 'second workflow step persisted' {
+        Find-ByNameFragment $settingsWindow "$workflowName · Step 2: trim"
+    })
+    $moveUp = Wait-Until 'second step move-up control' {
+        Find-ById $settingsWindow 'workflow-move-up-2'
+    }
+    ([System.Windows.Automation.InvokePattern]$moveUp.GetCurrentPattern(
+        [System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
+    [void](Wait-Until 'workflow reorder persisted' {
+        if ((Find-ByNameFragment $settingsWindow "$workflowName · Step 1: trim") -and
+            (Find-ByNameFragment $settingsWindow "$workflowName · Step 2: upper")) { return $true }
+        return $false
+    })
     $generalTab = Find-ById $settingsWindow 'settings-sidebar-general'
     $generalSelection = [System.Windows.Automation.SelectionItemPattern]$generalTab.GetCurrentPattern(
         [System.Windows.Automation.SelectionItemPattern]::Pattern)

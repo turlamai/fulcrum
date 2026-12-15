@@ -2300,6 +2300,8 @@ struct SettingsForm {
   GtkWidget* workflow_trace{nullptr};
   GtkWidget* workflow_name{nullptr};
   GtkWidget* workflow_step{nullptr};
+  GtkWidget* workflow_add_button{nullptr};
+  GtkWidget* workflow_cancel_button{nullptr};
   GtkWidget* workflow_input{nullptr};
   GtkWidget* workflow_selected_label{nullptr};
   GtkWidget* workflow_status{nullptr};
@@ -2310,6 +2312,8 @@ struct SettingsForm {
   int workflow_step_page{1};
   int workflow_trace_page{1};
   bool workflow_copy_safe{false};
+  int workflow_edit_index{0};
+  bool workflow_mutation_busy{false};
   std::vector<std::unique_ptr<SettingBinding>> bindings;
   // Keep backend-defined localized labels alive across language changes.
   std::vector<std::tuple<GtkLabel*, std::string, std::string>> localized_labels;
@@ -2369,6 +2373,7 @@ void settings_render_search();
 void settings_build_schema();
 void workflow_load_list();
 void workflow_load_detail();
+void workflow_reset_edit();
 void workflow_action(std::string id, std::string arg);
 
 // A key the shared table has text for (tr returns the key itself otherwise).
@@ -2832,7 +2837,9 @@ void refresh_settings_language() {
     gtk_label_set_text(label, value == key ? fallback.c_str() : value.c_str());
   }
   for (auto const& [button, key] : g_settings_form->localized_buttons) {
-    gtk_button_set_label(button, tr(key.c_str()).c_str());
+    gtk_button_set_label(button, tr(g_settings_form->workflow_add_button &&
+        GTK_WIDGET(button) == g_settings_form->workflow_add_button &&
+        g_settings_form->workflow_edit_index > 0 ? "settings.save" : key.c_str()).c_str());
   }
   for (auto const& [entry, key] : g_settings_form->localized_placeholders) {
     gtk_entry_set_placeholder_text(entry, tr(key.c_str()).c_str());
@@ -3168,6 +3175,14 @@ void settings_build() {
                                   GTK_ACCESSIBLE_PROPERTY_LABEL,
                                   "workflow-step-expression", -1);
   GtkWidget* wf_add_button = GTK_WIDGET(settings_button("settings.wf.add-step"));
+  g_settings_form->workflow_add_button = wf_add_button;
+  gtk_accessible_update_property(GTK_ACCESSIBLE(wf_add_button),
+      GTK_ACCESSIBLE_PROPERTY_LABEL, "workflow-add-step", -1);
+  GtkWidget* wf_cancel_button = GTK_WIDGET(settings_button("settings.cancel"));
+  g_settings_form->workflow_cancel_button = wf_cancel_button;
+  gtk_accessible_update_property(GTK_ACCESSIBLE(wf_cancel_button),
+      GTK_ACCESSIBLE_PROPERTY_LABEL, "workflow-cancel-edit", -1);
+  gtk_widget_set_visible(wf_cancel_button, FALSE);
   g_signal_connect(wf_add_button, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) {
     if (!g_settings_form || g_settings_form->workflow_selected.empty()) return;
     std::string step = settings_trimmed(
@@ -3177,11 +3192,24 @@ void settings_build() {
                          tr("settings.wf.enter-step").c_str());
       return;
     }
-    workflow_action("workflow.add", g_settings_form->workflow_selected +
-        std::string(1, '\x1F') + step);
+    if (g_settings_form->workflow_mutation_busy) return;
+    if (g_settings_form->workflow_edit_index > 0) {
+      workflow_action("workflow.edit", g_settings_form->workflow_selected +
+          std::string(1, '\x1F') +
+          std::to_string(g_settings_form->workflow_edit_index) + " " + step);
+      workflow_reset_edit();
+    } else {
+      workflow_action("workflow.add", g_settings_form->workflow_selected +
+          std::string(1, '\x1F') + step);
+    }
+  }), nullptr);
+  g_signal_connect(wf_cancel_button, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) {
+    if (g_settings_form && !g_settings_form->workflow_mutation_busy)
+      workflow_reset_edit();
   }), nullptr);
   gtk_box_append(GTK_BOX(wf_add), wf_step_entry);
   gtk_box_append(GTK_BOX(wf_add), wf_add_button);
+  gtk_box_append(GTK_BOX(wf_add), wf_cancel_button);
   gtk_box_append(GTK_BOX(wf_steps_section), wf_add);
 
   auto* wf_input_section = settings_section(workflow_page, "settings.wf.input");
@@ -3596,7 +3624,12 @@ void settings_build_schema() {
       gtk_box_remove(GTK_BOX(parent), button);
     }
   }
+  // The schema now includes Commands and Workflows. Those pages own
+  // long-lived native editor controls; removing them here destroys the
+  // widgets while SettingsForm still holds their pointers. Only remove
+  // pages built by this schema renderer.
   for (auto const& page : form->schema) {
+    if (page.id == "commands" || page.id == "workflows") continue;
     if (auto* child = gtk_stack_get_child_by_name(stack, page.id.c_str())) {
       gtk_stack_remove(stack, child);
     }
@@ -3654,6 +3687,9 @@ void settings_build_schema() {
     else gtk_toggle_button_set_group(GTK_TOGGLE_BUTTON(button), GTK_TOGGLE_BUTTON(first_button));
     form->nav_buttons[page.id] = button;
 
+    // Commands and Workflows have native, persistent editor pages.
+    // Their navigation is still derived from the backend schema.
+    if (page.id == "commands" || page.id == "workflows") continue;
     // Page: description, then one card per section with its rows.
     auto* scrolled = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scrolled),
@@ -3690,6 +3726,7 @@ void settings_build_schema() {
   // pages; give them nav toggles the first time (and every time, since the
   // group was rebuilt).
   for (auto const& id_pair : form->localized_pages) {
+    if (form->nav_buttons.count(id_pair.first) != 0) continue;
     auto const& key = id_pair.second;
     auto* button = gtk_toggle_button_new_with_label(tr(key.c_str()).c_str());
     gtk_widget_add_css_class(button, "settings-nav");
@@ -4891,8 +4928,10 @@ void workflow_load_list() {
         g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton*,
                                                            gpointer user_data) {
           if (!g_settings_form) return;
+          if (g_settings_form->workflow_mutation_busy) return;
           g_settings_form->workflow_selected =
               *static_cast<std::string*>(user_data);
+          workflow_reset_edit();
           g_settings_form->workflow_step_page = 1;
           g_settings_form->workflow_trace_page = 1;
           gtk_check_button_set_active(
@@ -4965,6 +5004,51 @@ void workflow_load_detail() {
         auto const last_space = row[1].find_last_of(' ');
         std::string index = last_space == std::string::npos
                                 ? "" : row[1].substr(last_space + 1);
+        auto* edit = gtk_button_new_with_label(tr("settings.list.edit").c_str());
+        gtk_accessible_update_property(GTK_ACCESSIBLE(edit),
+            GTK_ACCESSIBLE_PROPERTY_LABEL, ("workflow-edit-step-" + index).c_str(), -1);
+        auto* edit_data = new std::tuple<std::string, std::string, std::string>(
+            payload->name, index, row[2]);
+        g_object_set_data_full(G_OBJECT(edit), "workflow-edit-step", edit_data,
+            [](gpointer p) {
+              delete static_cast<std::tuple<std::string, std::string, std::string>*>(p);
+            });
+        g_signal_connect(edit, "clicked", G_CALLBACK((+[](GtkButton*, gpointer data) {
+          if (!g_settings_form || g_settings_form->workflow_mutation_busy) return;
+          auto const& [name, index, description] =
+              *static_cast<std::tuple<std::string, std::string, std::string>*>(data);
+          if (name != g_settings_form->workflow_selected) return;
+          try { g_settings_form->workflow_edit_index = std::stoi(index); }
+          catch (...) { return; }
+          gtk_editable_set_text(GTK_EDITABLE(g_settings_form->workflow_step),
+                                description.c_str());
+          gtk_button_set_label(GTK_BUTTON(g_settings_form->workflow_add_button),
+                               tr("settings.save").c_str());
+          gtk_widget_set_visible(g_settings_form->workflow_cancel_button, TRUE);
+        })), edit_data);
+        gtk_box_append(GTK_BOX(line), edit);
+        for (int delta : {-1, 1}) {
+          int from = 0;
+          try { from = std::stoi(index); } catch (...) { continue; }
+          auto* move = gtk_button_new_with_label(delta < 0 ? "↑" : "↓");
+          gtk_accessible_update_property(GTK_ACCESSIBLE(move),
+              GTK_ACCESSIBLE_PROPERTY_LABEL,
+              (std::string(delta < 0 ? "workflow-move-up-" : "workflow-move-down-") + index).c_str(), -1);
+          auto* move_data = new std::pair<std::string, std::string>(
+              payload->name, std::to_string(from) + " " + std::to_string(from + delta));
+          g_object_set_data_full(G_OBJECT(move), "workflow-move-step", move_data,
+              [](gpointer p) {
+                delete static_cast<std::pair<std::string, std::string>*>(p);
+              });
+          g_signal_connect(move, "clicked", G_CALLBACK((+[](GtkButton*, gpointer data) {
+            auto const* a = static_cast<std::pair<std::string, std::string>*>(data);
+            if (!g_settings_form || g_settings_form->workflow_edit_index ||
+                a->first != g_settings_form->workflow_selected) return;
+            workflow_action("workflow.move", a->first + std::string(1, '\x1F') + a->second);
+          })), move_data);
+          gtk_widget_set_sensitive(move, from + delta > 0);
+          gtk_box_append(GTK_BOX(line), move);
+        }
         auto* remove = gtk_button_new_with_label(tr("settings.wf.remove").c_str());
         auto* action = new std::pair<std::string, std::string>(
             payload->name, std::move(index));
@@ -4975,6 +5059,8 @@ void workflow_load_detail() {
         g_signal_connect(remove, "clicked", G_CALLBACK((+[](GtkButton*,
                                                             gpointer data) {
           auto* a = static_cast<std::pair<std::string, std::string>*>(data);
+          if (!g_settings_form || g_settings_form->workflow_edit_index ||
+              a->first != g_settings_form->workflow_selected) return;
           workflow_action("workflow.remove", a->first +
                           std::string(1, '\x1F') + a->second);
         })), action);
@@ -5000,9 +5086,19 @@ void workflow_load_detail() {
   }).detach();
 }
 
+void workflow_reset_edit() {
+  if (!g_settings_form || !g_settings_form->workflow_add_button) return;
+  g_settings_form->workflow_edit_index = 0;
+  gtk_editable_set_text(GTK_EDITABLE(g_settings_form->workflow_step), "");
+  gtk_button_set_label(GTK_BUTTON(g_settings_form->workflow_add_button),
+                       tr("settings.wf.add-step").c_str());
+  gtk_widget_set_visible(g_settings_form->workflow_cancel_button, FALSE);
+}
+
 void workflow_action(std::string id, std::string arg) {
   auto* api = Launcher::instance().api.get();
-  if (!api || !g_settings_form) return;
+  if (!api || !g_settings_form || g_settings_form->workflow_mutation_busy) return;
+  g_settings_form->workflow_mutation_busy = true;
   gtk_label_set_text(GTK_LABEL(g_settings_form->workflow_status),
                      tr("settings.wf.running").c_str());
   std::thread([api, id = std::move(id), arg = std::move(arg)] {
@@ -5015,12 +5111,14 @@ void workflow_action(std::string id, std::string arg) {
       std::unique_ptr<WorkflowCommandPayload> payload(
           static_cast<WorkflowCommandPayload*>(data));
       if (!g_settings_form) return G_SOURCE_REMOVE;
+      g_settings_form->workflow_mutation_busy = false;
       gtk_label_set_text(GTK_LABEL(g_settings_form->workflow_status),
           payload->error.empty()
               ? tr("settings.wf.done").c_str()
               : payload->error.c_str());
       if (payload->error.empty() && payload->id == "workflow.delete") {
         g_settings_form->workflow_selected.clear();
+        workflow_reset_edit();
         g_settings_form->workflow_list_page = 1;
         g_settings_form->workflow_step_page = 1;
         g_settings_form->workflow_trace_page = 1;

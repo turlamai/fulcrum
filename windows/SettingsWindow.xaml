@@ -140,11 +140,13 @@
                                 <Button x:Name="WorkflowStepNextButton" Content="Next" Click="WorkflowStepNext_Click" />
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                <TextBox x:Name="WorkflowStepBox" Width="300"
+                                <TextBox x:Name="WorkflowStepBox" Width="230"
                                          PlaceholderText="trim, lines unique, require text…"
                                          AutomationProperties.AutomationId="workflow-step-expression" />
                                 <Button x:Name="WorkflowAddStepButton" Content="Add step" Click="WorkflowAdd_Click"
                                         AutomationProperties.AutomationId="workflow-add-step" />
+                                <Button x:Name="WorkflowCancelEditButton" Content="Cancel" Click="WorkflowCancelEdit_Click"
+                                        Visibility="Collapsed" AutomationProperties.AutomationId="workflow-cancel-edit" />
                             </StackPanel>
                         </StackPanel>
                     </Border>
